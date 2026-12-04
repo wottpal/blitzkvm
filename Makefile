@@ -1,4 +1,4 @@
-.PHONY: build engine emulator test test-race test-timing vet vulncheck generate generate-check layouts maclayouts check app
+.PHONY: build engine emulator test test-race test-timing approvals-rig-test vet vulncheck generate generate-check layouts maclayouts check app
 
 GO ?= go
 
@@ -23,6 +23,12 @@ test-race:
 # Timing-sensitive tests skip themselves under the race detector.
 test-timing:
 	$(GO) test -count=1 -run 'TestPacketLossIsRepairedByNACK|TestNACKRepairAtLongRoundTrips' ./pkg/emulator
+
+# The approvals test rig's end-to-end tests (tools/approvals-rig), against
+# the emulator's broker and, where it is built (make -C remote), the remote
+# daemon in user mode. Opt-in: not part of test or check, which skip them.
+approvals-rig-test:
+	BLITZKVM_APPROVALS_RIG=1 $(GO) test -race -count=1 ./tools/approvals-rig/...
 
 vet:
 	$(GO) vet ./...

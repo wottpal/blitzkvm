@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Approvals rig report, {{day .Started}}</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #fbfbfa; --panel: #ffffff; --ink: #1c1c1e; --dim: #6b6b70; --line: #e3e3e0;
+  --pass: #1f8a4c; --fail: #c62828; --skip: #7a7a80; --warn-bg: #fff4d6; --warn-ink: #5c4400; --code: #f1f1ee;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #151517; --panel: #1d1d20; --ink: #ececee; --dim: #9a9aa2; --line: #2e2e33;
+    --pass: #4cc38a; --fail: #ff6b6b; --skip: #9a9aa2; --warn-bg: #3a3000; --warn-ink: #ffe08a; --code: #26262a; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; }
+main { max-width: 1120px; margin: 0 auto; padding: 32px 24px 80px; }
+h1 { font-size: 24px; margin: 0 0 4px; letter-spacing: -0.01em; }
+h2 { font-size: 17px; margin: 40px 0 12px; }
+h3 { font-size: 15px; margin: 0; }
+h4 { font-size: 12px; margin: 20px 0 6px; color: var(--dim); text-transform: uppercase; letter-spacing: 0.05em; font-weight: 600; }
+p { margin: 6px 0; }
+.dim { color: var(--dim); }
+code, pre, .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; }
+pre { background: var(--code); padding: 10px 12px; border-radius: 8px; overflow-x: auto; margin: 6px 0; white-space: pre-wrap; word-break: break-word; }
+.warn { background: var(--warn-bg); color: var(--warn-ink); padding: 12px 14px; border-radius: 10px; margin: 16px 0; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 2px 16px; margin: 8px 0; }
+.facts dt { color: var(--dim); }
+.facts dd { margin: 0; word-break: break-word; }
+table { border-collapse: collapse; width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 12px; color: var(--dim); font-weight: 600; white-space: nowrap; }
+tr:last-child td { border-bottom: 0; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; color: #fff; }
+.passed { background: var(--pass); } .failed { background: var(--fail); } .skipped { background: var(--skip); }
+.counts span { margin-right: 16px; font-variant-numeric: tabular-nums; }
+section.result { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; margin: 16px 0; }
+section.result > header { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.checks { list-style: none; padding: 0; margin: 6px 0; }
+.checks li::before { content: "ok"; display: inline-block; width: 34px; font-weight: 600; color: var(--pass); }
+.checks li.bad::before { content: "fail"; color: var(--fail); }
+.request { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 12px; }
+.shots { display: flex; gap: 12px; flex-wrap: wrap; margin: 10px 0; }
+.shot { border: 1px solid var(--line); border-radius: 8px; padding: 0; background: none; cursor: zoom-in; overflow: hidden; display: block; }
+.shot img { display: block; width: 400px; max-width: 100%; height: auto; }
+figure { margin: 0; }
+figcaption { font-size: 12px; color: var(--dim); margin-top: 4px; max-width: 400px; }
+.legend { list-style: none; padding: 0; margin: 6px 0; font-size: 12px; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; border: 1px solid #000; }
+details { margin: 6px 0; }
+summary { cursor: pointer; color: var(--dim); }
+a { color: inherit; }
+#lightbox { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.88); display: none; flex-direction: column; align-items: center; justify-content: center; z-index: 10; padding: 24px; }
+#lightbox.open { display: flex; }
+#lightbox img { max-width: 100%; max-height: calc(100vh - 110px); border-radius: 6px; background: #000; }
+#lightbox p { color: #fff; margin: 12px 0 0; text-align: center; max-width: 900px; }
+#lightbox .hint { color: #aaa; font-size: 12px; }
+#lightbox button { position: absolute; top: 50%; transform: translateY(-50%); background: rgba(255, 255, 255, 0.14); color: #fff; border: 0; font-size: 26px; width: 44px; height: 64px; border-radius: 8px; cursor: pointer; }
+#lightbox .prev { left: 12px; } #lightbox .next { right: 12px; }
+#lightbox .close { top: 12px; right: 12px; transform: none; height: 44px; font-size: 20px; }
+</style>
+</head>
+<body>
+<main>
+<h1>Approvals rig report</h1>
+<p class="dim">{{day .Started}}, {{took .Started .Ended}}{{if .Aborted}}, interrupted{{end}} · run <code>{{.Run}}</code></p>
+<p class="counts"><span><b>{{.Summary.Passed}}</b> passed</span><span><b>{{.Summary.Failed}}</b> failed</span><span><b>{{.Summary.Skipped}}</b> skipped</span></p>
+
+<div class="warn"><b>The rig's key approves on the remote Mac.</b> {{.Warning}}</div>
+{{range .Warnings}}<div class="warn">{{.}}</div>{{end}}
+
+<dl class="facts">
+  <dt>Test approver</dt><dd>{{.Rig.Name}} · <code>{{.Rig.ID}}</code></dd>
+  <dt>JetKVM</dt><dd>{{if .Broker.Name}}{{.Broker.Name}} · {{end}}<code>{{.Broker.ID}}</code> · roster {{.Broker.Seq}}{{if .Broker.Direct}} · direct {{.Broker.Direct}}{{end}}{{if .Broker.Relay}} · relay {{.Broker.Relay}}{{end}}</dd>
+  <dt>Remote computer</dt><dd>{{range $i, $t := .Targets}}{{if $i}}, {{end}}{{$t.Name}} · <code>{{$t.ID}}</code>{{end}}</dd>
+  <dt>Commands ran over</dt><dd>{{.Remote}}{{with .Preflight.Facts}} · user {{index . "user"}} · macOS {{index . "macos"}}{{end}}</dd>
+  <dt>Wrong password</dt><dd><code>{{.WrongPassword}}</code> (no one's password: what the JetKVM typed where a password was asked for)</dd>
+</dl>
+
+<h2>Summary</h2>
+<table>
+<thead><tr><th>Scenario</th><th>Result</th><th class="num" title="Trigger to request">Detect</th><th class="num" title="Trigger to the picture of the screen">Picture</th><th class="num" title="Decision to final state">Act</th><th class="num" title="Trigger to final state">Total</th><th class="num">Display</th><th>Note</th></tr></thead>
+<tbody>
+{{range .Results}}{{$p := primary .}}<tr>
+  <td><a href="#{{anchor .}}">{{.Scenario}}</a>{{if gt .Iteration 1}} <span class="dim">#{{.Iteration}}</span>{{end}}</td>
+  <td><span class="badge {{.Outcome}}">{{.Outcome}}</span></td>
+  <td class="num">{{ms $p.Timings.Detect}}</td><td class="num">{{ms $p.Timings.Picture}}</td><td class="num">{{ms $p.Timings.Act}}</td><td class="num">{{ms $p.Timings.Total}}</td>
+  <td class="num">{{size .}}</td>
+  <td>{{.Note}}</td>
+</tr>
+{{end}}</tbody>
+</table>
+<p class="dim">Detect: trigger to request. Picture: trigger to the picture of the screen (the rig decides only after it, or after its wait for it). Act: decision to final state. Total: trigger to final state, so it includes the rig's wait for the picture. All on this Mac's clock; a trigger's time is when its script started on the remote Mac, not when ssh did here.</p>
+
+{{if .Restored}}<h2>Put back after the run</h2><ul>{{range .Restored}}<li>{{.}}</li>{{end}}</ul>{{end}}
+
+{{if .Unexpected}}<h2>Requests that weren't the rig's</h2>
+<p class="dim">Recorded and never answered: someone else's on the remote Mac.</p>
+<table><thead><tr><th>Received</th><th>Kind</th><th>Title</th><th>Detail</th><th>Ended</th></tr></thead><tbody>
+{{range .Unexpected}}<tr><td class="mono">{{clock .TriggerAt}}</td><td>{{.Kind}}</td><td>{{.Title}}</td><td>{{.Detail}}</td><td>{{with .Final}}{{.State}}{{else}}open{{end}}</td></tr>
+{{end}}</tbody></table>{{end}}
+
+{{if .Problems}}<h2>Messages the rig couldn't use</h2><pre>{{join .Problems "\n"}}</pre>{{end}}
+
+<h2>Scenarios</h2>
+{{define "result"}}
+<section class="result" id="{{anchor .}}">
+  <header><h3>{{.Title}}</h3><span class="badge {{.Outcome}}">{{.Outcome}}</span><code>{{.Scenario}}</code>{{if gt .Iteration 1}}<span class="dim">run {{.Iteration}}</span>{{end}}<span class="dim">{{clock .Started}}, {{took .Started .Ended}}</span></header>
+  <p class="dim">{{.About}}</p>
+  {{if .Note}}<p><b>{{.Note}}</b></p>{{end}}
+  {{if .Checks}}<ul class="checks">{{range .Checks}}<li{{if not .OK}} class="bad"{{end}}>{{.Name}}{{if or .Got .Want}}: <code>{{.Got}}</code>{{if not .OK}} (want <code>{{.Want}}</code>){{end}}{{end}}</li>{{end}}</ul>{{end}}
+  {{range .Requests}}{{$q := .}}
+  <div class="request">
+    <h4>{{.Role}} request · {{.Kind}} · code {{.Code}}</h4>
+    <dl class="facts">
+      <dt>Title</dt><dd>{{.Title}}</dd>
+      {{if .Detail}}<dt>Detail</dt><dd>{{.Detail}}</dd>{{end}}
+      <dt>Ask</dt><dd><code>{{.ID}}</code> · secret {{.Secret}}{{if .Grantable}} · grantable{{end}}{{if .RequestedBy}} · requested by <code>{{.RequestedBy}}</code>{{end}}</dd>
+      {{with .Evidence}}<dt>Evidence</dt><dd>{{if .Window}}window {{.Window.W}}×{{.Window.H}} at {{.Window.X}},{{.Window.Y}} · {{end}}{{if .Display}}display {{.Display.W}}×{{.Display.H}} · {{end}}{{if .SecureInput}}secure input: pid {{.SecureInput.PID}} ({{.SecureInput.Bundle}}) · {{end}}{{if .Locked}}locked{{else}}not locked{{end}}</dd>{{end}}
+      {{with .Requester}}<dt>Requester</dt><dd>{{.User}} (uid {{.UID}}){{if .TTY}} on {{.TTY}}{{end}}: {{range $i, $c := .Chain}}{{if $i}} ← {{end}}{{$c.Name}}{{end}}</dd>{{end}}
+      <dt>Trigger</dt><dd class="mono">{{clock .TriggerAt}}</dd>
+      <dt>Received</dt><dd class="mono">{{range $route, $at := .Received}}{{$route}} {{clock $at}} ({{since $q.TriggerAt $at}}) {{end}}</dd>
+      {{with .Picture}}<dt>Picture</dt><dd class="mono">{{.Route}} {{clock .At}} ({{since $q.TriggerAt .At}}) · {{.Width}}×{{.Height}} · {{.JPEGBytes}} bytes of JPEG in a frame of {{.FrameBytes}}</dd>{{end}}
+      {{with .Decision}}<dt>Decision</dt><dd class="mono">{{.Decision}}{{if .Grant}} for {{.Grant}} minutes{{end}}{{if .Secret}} with the {{.Secret}}{{end}} · {{.Route}} {{clock .At}} ({{since $q.TriggerAt .At}})</dd>{{end}}
+      <dt>Statuses</dt><dd class="mono">{{range .Statuses}}{{clock .At}} ({{since $q.TriggerAt .At}}) {{.Route}}: {{.State}}{{if .Note}}: {{.Note}}{{end}}<br>{{else}}none{{end}}</dd>
+      <dt>Times</dt><dd>detect {{ms .Timings.Detect}} · picture {{ms .Timings.Picture}} · act {{ms .Timings.Act}} · total {{ms .Timings.Total}}</dd>
+    </dl>
+    {{with .Picture}}{{if .File}}<div class="shots">
+      <figure><button class="shot" type="button" data-caption="{{$q.Kind}} · {{$q.Title}} · as the JetKVM sent it ({{.File}})"><img alt="The remote screen when the request came in" src="{{data (jpeg .)}}"></button><figcaption>{{.File}}</figcaption></figure>
+      {{if .Marked}}<figure><button class="shot" type="button" data-caption="{{$q.Kind}} · {{$q.Title}} · the reported window and the click points ({{.Marked}})"><img alt="The same picture with the reported window and the click points outlined" src="{{data (marked .)}}"></button><figcaption>{{.Marked}}
+        <ul class="legend">{{range .Marks}}<li><i style="background: {{.Color}}"></i>{{.Label}}</li>{{end}}</ul></figcaption></figure>{{end}}
+    </div>{{end}}{{end}}
+  </div>
+  {{end}}
+  {{if .Steps}}<h4>What the rig did</h4><pre>{{range .Steps}}{{clock .At}}  {{.Text}}
+{{end}}</pre>{{end}}
+  {{if .Commands}}<h4>Commands on the remote Mac</h4>
+  {{range .Commands}}<details><summary><code>{{.Name}}</code>{{if .Trigger}} (trigger){{end}} · exit {{.Exit}} · {{.DurationMs}} ms{{if .Interrupted}} · interrupted by the rig{{end}}{{if .Error}} · {{.Error}}{{end}}</summary><pre>{{.Script}}</pre>{{if .Output}}<pre>{{lines .Output}}</pre>{{end}}</details>{{end}}{{end}}
+  {{if .RemoteLog}}<h4>The remote daemon's log at that time</h4><pre>{{join .RemoteLog "\n"}}</pre>{{end}}
+</section>
+{{end}}
+{{range .Results}}{{template "result" .}}{{end}}
+{{with .LogCollection}}<h2>Log collection</h2>{{template "result" .}}{{end}}
+
+{{if .Logs}}<h2>Logs from the remote Mac</h2><ul>{{range .Logs}}<li><code>{{.File}}</code>: {{.Lines}} lines from the run's time</li>{{end}}</ul>{{end}}
+
+<h2>Connections</h2>
+<pre>{{range .Channels}}{{clock .At}}  {{.Route}} {{if .Up}}up{{else}}down{{end}}{{if .Note}}: {{.Note}}{{end}}
+{{else}}none
+{{end}}</pre>
+{{if .Preflight.Facts}}<h2>Remote Mac before the run</h2><pre>{{json .Preflight.Facts}}</pre>{{end}}
+{{if .Housekeeping}}<h2>Commands that put things back</h2>
+{{range .Housekeeping}}<details><summary><code>{{.Name}}</code> · exit {{.Exit}} · {{.DurationMs}} ms{{if .Error}} · {{.Error}}{{end}}</summary><pre>{{.Script}}</pre>{{if .Output}}<pre>{{lines .Output}}</pre>{{end}}</details>{{end}}{{end}}
+</main>
+
+<div id="lightbox" role="dialog" aria-modal="true" aria-label="Picture">
+  <button class="close" type="button" aria-label="Close">×</button>
+  <button class="prev" type="button" aria-label="Previous picture">‹</button>
+  <img alt="">
+  <p class="caption"></p>
+  <p class="hint">← → to step through all pictures · Esc to close</p>
+  <button class="next" type="button" aria-label="Next picture">›</button>
+</div>
+<script>
+(function () {
+  var shots = Array.prototype.slice.call(document.querySelectorAll(".shot"));
+  var box = document.getElementById("lightbox");
+  var img = box.querySelector("img"), caption = box.querySelector(".caption");
+  var at = -1;
+  function show(i) {
+    if (!shots.length) return;
+    at = (i + shots.length) % shots.length;
+    img.src = shots[at].querySelector("img").src;
+    caption.textContent = (at + 1) + " of " + shots.length + " · " + shots[at].dataset.caption;
+    box.classList.add("open");
+  }
+  function close() { box.classList.remove("open"); at = -1; }
+  shots.forEach(function (s, i) { s.addEventListener("click", function () { show(i); }); });
+  box.querySelector(".prev").addEventListener("click", function (e) { e.stopPropagation(); show(at - 1); });
+  box.querySelector(".next").addEventListener("click", function (e) { e.stopPropagation(); show(at + 1); });
+  box.querySelector(".close").addEventListener("click", close);
+  box.addEventListener("click", function (e) { if (e.target === box) close(); });
+  document.addEventListener("keydown", function (e) {
+    if (at < 0) return;
+    if (e.key === "ArrowLeft") { show(at - 1); e.preventDefault(); }
+    else if (e.key === "ArrowRight") { show(at + 1); e.preventDefault(); }
+    else if (e.key === "Escape") close();
+  });
+})();
+</script>
+</body>
+</html>
