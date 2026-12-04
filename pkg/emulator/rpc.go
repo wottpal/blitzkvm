@@ -184,6 +184,10 @@ func (sess *session) dispatchRPC(req jsonrpc.Request, urlCheck *mountURLInfo) (r
 		st.StreamQualityFactor = params.Factor
 		return ok(nil), nil
 	case "wheelReport":
+		// Gone from 0.5.11 on: wheel reports come over HID-RPC (jetkvm/kvm#1462).
+		if client.VersionAtLeast(srv.cfg.DeviceVersion, 0, 5, 11) {
+			return notFound(), nil
+		}
 		params, err := decodeParams[client.WheelReportRequest](req.Params)
 		if err != nil {
 			return invalid("invalid wheel report"), nil

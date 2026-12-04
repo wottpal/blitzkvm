@@ -9,6 +9,8 @@ import (
 	"net"
 	"net/http"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -1799,10 +1801,43 @@ func (c *Client) probeFirmwareFeatures() {
 	defer cancel()
 	var features []string
 	if err := c.Call(ctx, "getFirmwareFeatures", nil, &features); err != nil {
+		// JetKVM's own firmware takes wheel reports over HID-RPC from 0.5.11
+		// on (jetkvm/kvm#1462), in the fork's layout, and no longer has the
+		// wheelReport method.
+		var version LocalVersion
+		if c.Call(ctx, "getLocalVersion", nil, &version) == nil && VersionAtLeast(version.AppVersion, 0, 5, 11) {
+			c.hidWheel.Store(true)
+		}
 		return
 	}
 	c.features.Store(&features)
 	c.hidWheel.Store(slices.Contains(features, FeatureHIDRPCWheel))
+}
+
+// VersionAtLeast reports whether a firmware version ("0.5.11",
+// "0.5.11-dev202611191401") is at least major.minor.patch. A pre-release
+// counts as its release: JetKVM's dev builds of a version already carry what
+// that release ships.
+func VersionAtLeast(version string, major, minor, patch int) bool {
+	core, _, _ := strings.Cut(strings.TrimPrefix(version, "v"), "-")
+	parts := strings.Split(core, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	have := make([]int, 3)
+	for i, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil {
+			return false
+		}
+		have[i] = n
+	}
+	for i, want := range []int{major, minor, patch} {
+		if have[i] != want {
+			return have[i] > want
+		}
+	}
+	return true
 }
 
 // HasFirmwareFeature reports whether getFirmwareFeatures listed name. It
