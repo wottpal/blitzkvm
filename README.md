@@ -27,7 +27,7 @@ Numbers and methods: [BENCHMARKS.md](BENCHMARKS.md).
 ## Requirements
 
 - A Mac with Apple silicon on macOS 14 or later (the app is arm64-only).
-- A JetKVM on firmware 0.5.9 or 0.5.10, JetKVM's own build or the [BlitzKVM firmware](#blitzkvm-firmware). Tested with the JetKVM v2.
+- A JetKVM on firmware 0.5.9, 0.5.10 or 0.5.11, JetKVM's own build or the [BlitzKVM firmware](#blitzkvm-firmware). Tested with the JetKVM v2.
 
 ## Install
 
@@ -161,7 +161,7 @@ The BlitzKVM firmware is JetKVM's open-source firmware ([jetkvm/kvm](https://git
 - An opt-in USB network link to the computer, for clipboard sync. The device runs its own network stack there, so none of its services (web interface, SSH) is reachable from the computer over the cable; while remote approvals are on, one port there takes the computer's approval daemon, which speaks only the approval protocol.
 - The approval broker for remote approvals (D20): it checks signatures, offers requests to your devices, and clicks or types for an approved screen request with the session's input blocked and no key in its logs.
 
-Install it from Device Settings › JetKVM (one button; the previous build stays on the device as a backup), and switch back to JetKVM's own release from the same menu. JetKVM's automatic updates replace it with their next release. Installing any firmware other than JetKVM's own is at your own risk.
+Install it from Device Settings › JetKVM (one button; the previous build stays on the device as a backup), and switch back to JetKVM's own release from the same menu. From 0.5.10-fork.1 on the BlitzKVM firmware doesn't update itself (the fork's D21), so JetKVM's automatic updates no longer replace it; it follows JetKVM's releases with its own (0.5.11-fork.1 carries JetKVM 0.5.11). Installing any firmware other than JetKVM's own is at your own risk.
 
 ## Privacy and security
 
@@ -291,7 +291,7 @@ Invariants that changes must keep:
 Mandatory:
 
 1. **Never send keyboard or mouse input to, change settings on, or reboot a real JetKVM whose target is the machine you are working on.** Keystrokes would type into your own session. Use `--view-only` against it. Live Go tests run whenever `JETKVM_BASE_URL` is set and they send key presses; settings changes and reboots are additionally gated by `JETKVM_LIVE_ALLOW_SETTING_MUTATIONS=1` and `JETKVM_LIVE_ALLOW_DISRUPTIVE=1`. Do not set these for that device.
-2. **Base claims about device behaviour on the firmware source** (`jetkvm/kvm`, branch `release/0.5.9`, and [wottpal/kvm](https://github.com/wottpal/kvm) for the BlitzKVM build), with file references. When the emulator and firmware disagree, fix the emulator to match the firmware; never shape the emulator around the client.
+2. **Base claims about device behaviour on the firmware source** (`jetkvm/kvm` at the release you target, for example tag `release/0.5.11`, and [wottpal/kvm](https://github.com/wottpal/kvm) for the BlitzKVM build, whose `FORK.md` › Base names its upstream release), with file references. When the emulator and firmware disagree, fix the emulator to match the firmware; never shape the emulator around the client.
 3. **Change the engine IPC on both sides at once:** `pkg/engineipc/engineipc.go` and `macos/Sources/JetKVMCore/EngineProtocol.swift`.
 4. **Do not edit generated files by hand:** `*_enums.go` (run `make generate`) and `pkg/input/layouts_gen.go` (run `make layouts UPSTREAM=…`). `pkg/emulator/params.go` mirrors upstream `rpcHandlers` parameter lists for release 0.5.9; it was extracted with a one-off script that is not committed, so update it from upstream `jsonrpc.go` when targeting a new firmware.
 5. **Regi** (AGPL-3.0, another JetKVM client) is learn-only: never read its source while implementing, and never copy from it.
