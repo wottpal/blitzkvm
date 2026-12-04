@@ -6,7 +6,7 @@ toolchain go1.27.4
 
 require (
 	github.com/Azunyan1111/openh264-go v0.2.0
-	github.com/gorilla/websocket v1.5.3
+	github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674
 	github.com/pion/dtls/v3 v3.1.10
 	github.com/pion/interceptor v0.1.49
 	github.com/pion/rtcp v1.2.19
