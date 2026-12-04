@@ -15,6 +15,7 @@ import (
 	"os"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/wottpal/blitzkvm/approval/wire"
 )
@@ -52,7 +53,11 @@ type Config struct {
 	// from the network: the broker takes no asks before that.
 	Now    func() time.Time
 	Synced func() bool
-	Logf   func(format string, args ...any)
+	// Logf takes the broker's log: every step of a request's life as one
+	// line ("approvals: req <id> <step> ..."), and what it drops or refuses.
+	// No line holds a secret, a key or a key stroke. The device must write
+	// these lines where its owner finds them (not below its log level).
+	Logf func(format string, args ...any)
 	// DialRelay opens the relay's broker WebSocket at url (nil: no relay).
 	DialRelay func(ctx context.Context, url string) (Conn, error)
 	// Screen takes a JPEG of the target's screen (nil: requests come
@@ -73,13 +78,25 @@ const (
 	pingEvery       = 15 * time.Second
 	idleTimeout     = 45 * time.Second
 	authTimeout     = 5 * time.Second
-	auditSize       = 50
+	// A request's timeline has about ten lines: the last twenty or so stay.
+	auditSize = 200
+	// An approver's app pings its direct socket every 20 s. One that has
+	// been silent for longer may be half-open (the Mac asleep or on another
+	// network), which the broker only learns at idleTimeout: until then its
+	// boxes go through the relay as well.
+	directFresh = 25 * time.Second
+	// The target's clock is known to about a second (from its ask).
+	skewSlack = 2 * time.Second
+	noteSize  = 200 // of a note in the log and the recent events
 	// What one approver id (or the relay on its behalf) may send: each box
 	// costs an HPKE open on the JetKVM's single core.
 	boxesPerWindow = 40
 	boxWindow      = 10 * time.Second
 	syncEvery      = 5 * time.Second
 	unlockEvery    = 30 * time.Second
+	// What peers who haven't authenticated can make the broker log: one line
+	// per reason in this window (the log is on the device's flash).
+	quietWindow = 10 * time.Second
 
 	// An open request is pushed to iPhones again until it's answered: a
 	// 1Password prompt closes after about a minute, so every 10 s, other
@@ -111,7 +128,17 @@ type Broker struct {
 	asks      []time.Time          // recent asks, for the rate limit
 	pairings  map[string]time.Time // pairing hash -> until
 	used      map[string]time.Time // spent pairing hashes, until they'd have expired
+	// audit is the recent timeline, a ring of at most auditSize events whose
+	// oldest is at auditNext once it is full. auditMu also keeps its log
+	// lines in order. It is held while the device's log writes, which may be
+	// slow, so it is never taken with b.mu held (nor b.mu with it).
+	auditMu   sync.Mutex
 	audit     []Event
+	auditNext int
+	// quiet limits the log lines that peers who haven't authenticated can
+	// cause: one per reason per quietWindow (logQuiet).
+	quietMu sync.Mutex
+	quiet   map[string]*quietLine
 	// typing is one step at a time; a step waits its turn with its context,
 	// so an abort reaches it while it waits too.
 	typing chan struct{}
@@ -131,21 +158,35 @@ type Broker struct {
 
 // window counts events in a fixed window.
 type window struct {
-	start time.Time
-	n     int
+	start   time.Time
+	n       int
+	dropped bool // logged once per window
 }
 
 type pending struct {
-	link      *linkConn // the daemon connection that asked
-	verified  *wire.Verified
-	env       *wire.Envelope
-	sealKey   *wire.SealKey
-	state     string // pending, approved, denied, done, failed, expired, cancelled
-	by        string
+	link     *linkConn // the daemon connection that asked
+	verified *wire.Verified
+	env      *wire.Envelope
+	sealKey  *wire.SealKey
+	state    string // pending, approved, denied, done, failed, expired, cancelled
+	by       string
+	asked    time.Time
+	// skew is the target's clock minus the broker's, in seconds, as the
+	// ask's issued time showed it: the target checks decisions by its own.
+	skew      int64
 	decided   time.Time
 	secret    []byte
 	secretSet bool
 	ended     time.Time
+	// selfDone: the broker called an approved ask done once the target had
+	// the decision (nothing to press). The target may still say it refused
+	// the decision, which corrects that.
+	selfDone bool
+	// notify orders the statuses the approvers get: the decision's goes out
+	// after the target was told, and the target may end the request before
+	// every approver has it. Taken under b.mu only by decide, while the
+	// request is pending (nobody else holds it then); else after b.mu.
+	notify sync.Mutex
 	// stepCancel stops the step running for this request (abort).
 	stepCancel context.CancelFunc
 	// pushed is when iPhones last got it, repeats how often again.
@@ -157,16 +198,170 @@ type pending struct {
 	screen map[string]any
 }
 
-// Event is one line of the broker's recent history (no secrets).
+// Event is one line of a request's timeline in the broker's recent history:
+// what happened to it (Step, Detail) and the state it was in then. No
+// secrets, keys or key strokes; the title only on the "ask" line.
 type Event struct {
 	At    int64  `json:"at"`
 	ID    string `json:"id"`
 	Kind  string `json:"kind"`
-	Title string `json:"title"`
+	Title string `json:"title,omitempty"`
 	State string `json:"state"`
 	By    string `json:"by,omitempty"`
 	Note  string `json:"note,omitempty"`
+	// Step: ask, rejected, offered, repeat, screen, no-screen, decided,
+	// decision-refused, decision-ignored, step, abort, confirmed, ignored,
+	// finished (PROTOCOL.md has each one's detail).
+	Step   string `json:"step,omitempty"`
+	Detail string `json:"detail,omitempty"`
+	Ms     int64  `json:"ms,omitempty"` // how long the step took
 }
+
+// event starts a line of p's timeline (b.mu held).
+func (p *pending) event(step, format string, args ...any) Event {
+	return Event{ID: p.verified.Ask.ID, Kind: p.verified.Ask.Kind, State: p.state, By: p.by, Step: step,
+		Detail: fmt.Sprintf(format, args...)}
+}
+
+// endEvent is the line that ends p's timeline: how it ended, and how long
+// it took from the ask and from the decision (b.mu held).
+func (p *pending) endEvent(note string) Event {
+	note = clip(note, noteSize)
+	e := p.event("finished", "state=%s", p.state)
+	if note != "" {
+		e.Detail += fmt.Sprintf(" note=%q", note)
+	}
+	e.Note, e.Ms = note, p.ended.Sub(p.asked).Milliseconds()
+	e.Detail += fmt.Sprintf(" total=%dms", e.Ms)
+	if !p.decided.IsZero() {
+		e.Detail += fmt.Sprintf(" after-decision=%dms", p.ended.Sub(p.decided).Milliseconds())
+	}
+	return e
+}
+
+// trace adds lines to the timeline: the recent events and the log, in the
+// same order. Never under b.mu: the device's log may be slow.
+func (b *Broker) trace(events ...Event) {
+	b.auditMu.Lock()
+	defer b.auditMu.Unlock()
+	b.traceLocked(events...)
+}
+
+// traceLocked is trace with auditMu held.
+func (b *Broker) traceLocked(events ...Event) {
+	for _, e := range events {
+		e.At = b.cfg.Now().Unix()
+		// A ring: once full, the newest replaces the oldest in place (a
+		// copy of the whole timeline per line cost the device 33 KB).
+		if len(b.audit) < auditSize {
+			b.audit = append(b.audit, e)
+		} else {
+			b.audit[b.auditNext] = e
+			b.auditNext = (b.auditNext + 1) % auditSize
+		}
+		id := e.ID
+		if id == "" {
+			id = "-"
+		}
+		b.cfg.Logf("approvals: req %s %s %s", id, e.Step, e.Detail)
+	}
+}
+
+// recent copies the timeline, oldest first.
+func (b *Broker) recent() []Event {
+	b.auditMu.Lock()
+	defer b.auditMu.Unlock()
+	if len(b.audit) == 0 {
+		return nil
+	}
+	out := make([]Event, 0, len(b.audit))
+	out = append(out, b.audit[b.auditNext:]...)
+	return append(out, b.audit[:b.auditNext]...)
+}
+
+// quietLine is one reason's window in logQuiet.
+type quietLine struct {
+	start   time.Time
+	dropped int
+}
+
+// logQuiet logs a line that peers who haven't authenticated can cause (a
+// refused auth, a box that doesn't open): the first of each reason per
+// quietWindow, and when that window has passed, how many it left out. Each
+// line goes to the device's flash, so a flood mustn't write one per try.
+func (b *Broker) logQuiet(reason, format string, args ...any) {
+	now := b.cfg.Now()
+	b.quietMu.Lock()
+	q := b.quiet[reason]
+	if q != nil && now.Sub(q.start) < quietWindow {
+		q.dropped++
+		b.quietMu.Unlock()
+		return
+	}
+	dropped := 0
+	if q != nil {
+		dropped = q.dropped
+	}
+	b.quiet[reason] = &quietLine{start: now}
+	b.quietMu.Unlock()
+	b.logLeftOut(reason, dropped)
+	b.cfg.Logf(format, args...)
+}
+
+// logLeftOut says how many lines of a reason logQuiet left out in a window.
+func (b *Broker) logLeftOut(reason string, n int) {
+	if n > 0 {
+		b.cfg.Logf("approvals: not logged: %d more of %q within %v", n, reason, quietWindow)
+	}
+}
+
+// flushQuiet logs how many lines each passed window of logQuiet left out.
+func (b *Broker) flushQuiet() {
+	now := b.cfg.Now()
+	var counts map[string]int // every second: none made while nothing passed
+	b.quietMu.Lock()
+	for reason, q := range b.quiet {
+		if now.Sub(q.start) >= quietWindow {
+			if counts == nil {
+				counts = map[string]int{}
+			}
+			counts[reason] = q.dropped
+			delete(b.quiet, reason)
+		}
+	}
+	b.quietMu.Unlock()
+	for reason, n := range counts {
+		b.logLeftOut(reason, n)
+	}
+}
+
+// clip shortens text from the target or an approver for the log, at a
+// character boundary.
+func clip(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	for max > 0 && !utf8.RuneStart(s[max]) {
+		max--
+	}
+	return s[:max] + "…"
+}
+
+// logID is an id from a peer as the log may show it: an ask's id is 32 hex
+// characters, an approver's or a target's 24; anything else isn't printed.
+func logID(id string) string {
+	if len(id) != 32 && len(id) != 24 {
+		return "?"
+	}
+	for _, c := range id {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return "?"
+		}
+	}
+	return id
+}
+
+func since(start time.Time) int64 { return time.Since(start).Milliseconds() }
 
 type storedKeys struct {
 	Sign wire.Bytes `json:"sign"`
@@ -188,7 +383,8 @@ func New(cfg Config) (*Broker, error) {
 	b := &Broker{cfg: cfg, rosterCh: make(chan struct{}), direct: map[string]map[*approverConn]bool{},
 		pending: map[string]*pending{}, pairings: map[string]time.Time{}, used: map[string]time.Time{},
 		typing: make(chan struct{}, 1), boxes: map[string]*window{}, unlocks: map[string]time.Time{},
-		lastUnlock: map[string]time.Time{}, lastSync: map[string]time.Time{}, screening: make(chan struct{}, 1)}
+		lastUnlock: map[string]time.Time{}, lastSync: map[string]time.Time{}, screening: make(chan struct{}, 1),
+		quiet: map[string]*quietLine{}}
 	if err := b.loadKeys(); err != nil {
 		return nil, err
 	}
@@ -291,12 +487,22 @@ func (b *Broker) Disable() error {
 			conns = append(conns, c)
 		}
 	}
+	now := b.cfg.Now()
+	var ended []Event
 	for _, p := range b.pending {
 		b.stopLocked(p)
+		if p.state == "pending" || p.state == "approved" {
+			p.state, p.ended = "cancelled", now
+			wipe(p.secret)
+			p.secret = nil
+			ended = append(ended, p.endEvent("approvals were turned off"))
+		}
 	}
 	b.signalRoster()
 	b.mu.Unlock()
 	b.applyHold()
+	b.trace(ended...)
+	b.cfg.Logf("approvals: off (%d open requests ended)", len(ended))
 	// Closing may wait on a peer: never under b.mu.
 	for _, c := range conns {
 		c.close()
@@ -382,7 +588,7 @@ func (b *Broker) setRoster(roster *wire.Roster, env *wire.Envelope) error {
 		link.send(map[string]any{"op": "roster", "roster": env})
 	}
 	for _, a := range roster.Approvers {
-		b.deliver(a.ID, map[string]any{"op": "roster", "roster": env}, nil)
+		b.deliver(a.ID, map[string]any{"op": "roster", "roster": env}, nil, false)
 	}
 	return nil
 }
@@ -439,9 +645,11 @@ type ApproverState struct {
 
 // State reports the broker for the device's RPC.
 func (b *Broker) State() State {
+	// The timeline first, alone: its lock waits for the device's log, and
+	// b.mu mustn't wait with it.
+	s := State{Broker: b.Identity(), Synced: b.cfg.Synced(), Recent: b.recent()}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	s := State{Broker: b.Identity(), Synced: b.cfg.Synced(), Recent: append([]Event(nil), b.audit...)}
 	if b.roster == nil {
 		return s
 	}
@@ -462,15 +670,6 @@ func (b *Broker) State() State {
 	return s
 }
 
-func (b *Broker) record(p *pending, note string) {
-	ask := p.verified.Ask
-	e := Event{At: b.cfg.Now().Unix(), ID: ask.ID, Kind: ask.Kind, Title: ask.Title, State: p.state, By: p.by, Note: note}
-	b.audit = append(b.audit, e)
-	if len(b.audit) > auditSize {
-		b.audit = b.audit[len(b.audit)-auditSize:]
-	}
-}
-
 // Run keeps the relay connection up and expires requests until ctx ends.
 func (b *Broker) Run(ctx context.Context) {
 	if b.cfg.DialRelay != nil {
@@ -485,28 +684,38 @@ func (b *Broker) Run(ctx context.Context) {
 		case <-tick.C:
 			b.expire()
 			b.repeat()
+			b.flushQuiet()
 		}
 	}
 }
 
 func (b *Broker) expire() {
 	now := b.cfg.Now()
-	var expired []*pending
+	type end struct {
+		p               *pending
+		id, state, note string
+	}
+	var expired []end
+	var lines []Event
 	b.mu.Lock()
 	for id, p := range b.pending {
 		switch {
 		case p.state == "pending" && now.Unix() >= p.verified.Ask.Expires:
 			p.state, p.ended = "expired", now
-			b.record(p, "")
-			expired = append(expired, p)
+			lines = append(lines, p.endEvent(""))
+			expired = append(expired, end{p, id, p.state, ""})
 		case p.state == "approved" && wire.Typing(p.verified.Ask.Kind) && now.Sub(p.decided) > stepWindow:
 			p.state, p.ended = "failed", now
 			wipe(p.secret)
 			p.secret = nil
 			b.stopLocked(p)
-			b.record(p, "no steps in time")
-			expired = append(expired, p)
-		case p.state != "pending" && p.state != "approved" && now.Sub(p.ended) > keepDecided:
+			lines = append(lines, p.endEvent("no steps in time"))
+			expired = append(expired, end{p, id, p.state, "no steps in time"})
+		case p.state != "pending" && p.state != "approved" && now.Sub(p.ended) > keepDecided &&
+			// One the broker called done stays until the target's own
+			// timeout has passed: its late "cancel" says it never took the
+			// decision (end).
+			(!p.selfDone || now.Unix() > p.verified.Ask.Expires+10):
 			delete(b.pending, id)
 		}
 	}
@@ -522,11 +731,17 @@ func (b *Broker) expire() {
 	}
 	b.mu.Unlock()
 	b.applyHold()
-	for _, p := range expired {
+	b.trace(lines...)
+	for _, e := range expired {
 		// Only an expiry leaves pending here; a typing ask that got no
 		// steps was approved, and its notification replaced then.
-		b.status(p.verified.Ask.ID, map[string]any{"op": "status", "id": p.verified.Ask.ID, "state": p.state},
-			p.state == "expired")
+		msg := map[string]any{"op": "status", "id": e.id, "state": e.state}
+		if e.note != "" {
+			msg["note"] = e.note
+		}
+		e.p.notify.Lock()
+		b.status(e.id, msg, e.state == "expired")
+		e.p.notify.Unlock()
 	}
 }
 
@@ -541,6 +756,7 @@ func (b *Broker) repeat() {
 		env    *wire.Envelope
 		n      int
 		phones []string
+		line   Event
 	}
 	var due []resend
 	b.mu.Lock()
@@ -558,14 +774,17 @@ func (b *Broker) repeat() {
 		}
 		p.pushed = now
 		p.repeats++
-		due = append(due, resend{p.verified.Ask.ID, p.env, p.repeats, phones})
+		due = append(due, resend{p.verified.Ask.ID, p.env, p.repeats, phones, p.event("repeat", "n=%d", p.repeats)})
 	}
 	b.mu.Unlock()
 	for _, r := range due {
+		var sent tally
 		for _, id := range r.phones {
-			b.deliver(id, map[string]any{"op": "request", "request": r.env, "repeat": r.n},
-				&push{collapse: fmt.Sprintf("%s.%d", r.id, r.n), repeat: true})
+			sent.add(b.deliver(id, map[string]any{"op": "request", "request": r.env, "repeat": r.n},
+				&push{collapse: fmt.Sprintf("%s.%d", r.id, r.n), repeat: true}, false))
 		}
+		r.line.Detail += " phones=" + sent.String()
+		b.trace(r.line)
 	}
 }
 
@@ -597,9 +816,38 @@ type push struct {
 	repeat   bool // the relay may drop repeats first
 }
 
-// deliver seals msg to one approver and sends it directly when it is
-// connected, else through the relay (pushing when p is set).
-func (b *Broker) deliver(approverID string, msg any, p *push) {
+// route is how a box left for an approver.
+type route struct{ direct, relay bool }
+
+// tally counts the approvers a message went out to, by route; an approver
+// reached both ways counts in both.
+type tally struct{ approvers, direct, relay, none int }
+
+func (t *tally) add(r route) {
+	t.approvers++
+	if r.direct {
+		t.direct++
+	}
+	if r.relay {
+		t.relay++
+	}
+	if !r.direct && !r.relay {
+		t.none++
+	}
+}
+
+func (t tally) String() string {
+	return fmt.Sprintf("%d direct=%d relay=%d none=%d", t.approvers, t.direct, t.relay, t.none)
+}
+
+// deliver seals msg to one approver, once, and sends the box over its
+// direct sockets, and through the relay (pushing when p is set) when no
+// direct socket took it or none has shown life lately: a half-open socket
+// swallows what it is sent. With both, it always goes through the relay as
+// well (a request must not be lost). An approver that gets a box twice
+// takes the second for what it has: requests, screens and statuses carry
+// their request's id, rosters their seq.
+func (b *Broker) deliver(approverID string, msg any, p *push, both bool) route {
 	b.mu.Lock()
 	var seal []byte
 	if b.roster != nil {
@@ -613,25 +861,36 @@ func (b *Broker) deliver(approverID string, msg any, p *push) {
 	}
 	relay := b.relay
 	b.mu.Unlock()
+	var via route
 	if seal == nil {
-		return
+		b.cfg.Logf("approvals: nothing sent to %s: not an approver (any more)", logID(approverID))
+		return via
+	}
+	if len(direct) == 0 && relay == nil {
+		return via // no way to it now: not worth a seal (it syncs when it connects)
 	}
 	data, err := json.Marshal(msg)
 	if err != nil {
-		return
+		b.cfg.Logf("approvals: nothing sent to %s: %v", approverID, err)
+		return via
 	}
 	box, err := wire.SealBox(seal, data)
 	if err != nil {
 		b.cfg.Logf("approvals: seal for %s: %v", approverID, err)
-		return
+		return via
 	}
+	live := false
 	if len(direct) > 0 {
+		frame, _ := json.Marshal(map[string]any{"op": "box", "box": wire.Bytes(box)})
+		now := b.cfg.Now()
 		for _, c := range direct {
-			c.send(map[string]any{"op": "box", "box": wire.Bytes(box)})
+			if c.sendRaw(frame) {
+				via.direct = true
+				live = live || now.Sub(c.lastHeard()) <= directFresh
+			}
 		}
-		return
 	}
-	if relay != nil {
+	if relay != nil && (!live || both) {
 		out := map[string]any{"op": "send", "to": approverID, "box": wire.Bytes(box)}
 		if p != nil {
 			spec := map[string]any{"collapse": p.collapse}
@@ -643,8 +902,9 @@ func (b *Broker) deliver(approverID string, msg any, p *push) {
 			}
 			out["push"] = spec
 		}
-		relay.send(out)
+		via.relay = relay.send(out)
 	}
+	return via
 }
 
 // status tells every approver how request id went. When it just left
@@ -662,6 +922,6 @@ func (b *Broker) status(id string, msg map[string]any, leftPending bool) {
 		if leftPending && a.Platform == "ios" {
 			p = &push{collapse: id + ".end", quiet: true}
 		}
-		b.deliver(a.ID, msg, p)
+		b.deliver(a.ID, msg, p, false)
 	}
 }

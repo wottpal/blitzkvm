@@ -102,6 +102,10 @@ The trust state of one broker, signed by an owner's presence key.
 - **Checks (broker and target):** the approver is in the roster; the signer key is allowed for the decision; both
   digests match; `issued` is within ±60 s of the checker's clock (the broker only while its clock is synced); the
   ask hasn't expired; the first valid decision for a request wins, any later one is ignored.
+- **The target's clock at the broker:** an ask's `issued` is the target's clock when the broker gets it. The broker
+  rejects an ask whose `issued` is more than 60 s from its own clock, either way (no decision could pass both
+  checks), and refuses a decision whose `issued` is more than 62 s from the target's clock: the request then stays
+  open for an approver whose clock is right, and no approver sees `approved` for a decision the target would refuse.
 
 ## Link: target daemon ↔ broker
 
@@ -114,13 +118,31 @@ per line, at most 64 KiB. One authenticated daemon connection at a time; a newer
 | D→B | `{"op":"auth","auth":env}` with `t = "link"`, payload `{"v":1,"broker":kid,"target":kid,"nonce":b64,"issued":n}`, signed by the target key |
 | B→D | `{"op":"ready","roster":env}` (the broker's roster) |
 | D→B / B→D | `{"op":"roster","roster":env}`: a newer roster; the receiver accepts it under the roster rule |
-| D→B | `{"op":"ask","ask":env}` → B→D `{"op":"request","request":env}` or `{"op":"rejected","id":…,"reason":…}` |
+| D→B | `{"op":"ask","ask":env}` → B→D `{"op":"request","request":env}` or `{"op":"rejected","id":…,"reason":…,"code":…}` |
 | B→D | `{"op":"decision","id":…,"decision":env}` |
 | D→B | `{"op":"cancel","id":…}` (the requester went away) |
 | D→B | `{"op":"step","id":…,"seq":n,"step":{…}}` → B→D `{"op":"stepped","id":…,"seq":n,"ok":bool,"error":…}` |
 | D→B | `{"op":"done","id":…,"ok":bool,"note":…}` |
 | B→D | `{"op":"unlock","unlock":env}`: an approver's unlock request (below), which the daemon checks against its own roster (the approver's transport key, broker, target, `issued` within ±60 s, a nonce it hasn't seen, one per approver every 30 s) before it raises an `unlock` ask naming the approver |
 | both | `{"op":"ping"}` / `{"op":"pong"}` every 15 s |
+
+- **`rejected`:** `reason` is for people; `code` (older brokers send none: a daemon must do without it) says what
+  kind: `clock` (the JetKVM's clock isn't set yet: ask again later), `busy` (8 requests open, or 20 asks in the last
+  minute: ask again later), `skew` (the two clocks are more than 60 s apart; also when the ask has expired by the JetKVM's clock, since
+  the skew is the cause), `expired`, `duplicate`, `target`
+  (the ask names another target, or the roster doesn't name this one), `off` (no roster), `internal`, and `invalid`
+  for everything else (a signature or a field).
+- **Order:** the daemon gets its `request` before any approver gets the request, and a `decision` before any
+  approver gets its status: each approver's copy costs the JetKVM's one core an HPKE seal. An approver still gets
+  `approved` before the status that ends the request, also when the daemon ends it at once.
+- **How a request ends:** for a typing ask, with the daemon's `done` (or `cancel`). For an approved ask of another
+  kind the broker says `done` to the approvers once the daemon has the decision. The daemon checks that decision
+  itself: when it then still ends the request (`cancel`, or `done` with `ok: false` and the reason as `note`) it
+  didn't take the decision, and the broker corrects the state to `failed`. A daemon that refuses a request or a
+  decision should say so at once with `done`, `ok: false`; `done` with `ok: true` confirms.
+- **Unlock:** the broker forwards each signed unlock request once (by nonce), and none of an approver for 30 s
+  after the daemon raised an `unlock` ask naming that approver (`requestedBy`); a request the daemon didn't act on
+  (the screen wasn't locked) doesn't count.
 
 Steps, for approved asks of kind `onepassword`, `securityagent` and `unlock` only, within 60 s of the approval. The
 daemon sends the next step only after the previous one's `stepped`; `{"op":"abort","id":…}` stops the running step at
@@ -136,7 +158,10 @@ are dropped, so nothing lands between the steps or between the characters of a s
   strokes (a dead key, then its base), each a character key (`0x04`–`0x27`, `0x2C`–`0x38`, `0x64`) with Shift
   (`0x02`, `0x20`) and Option (`0x04`, `0x40`) at most. The broker refuses a map that breaks this, or a secret with a
   character the map lacks, before typing anything. Its `stepped` carries `"typed": n`, the characters it typed (also
-  after an abort or a failure), so the daemon erases exactly those.
+  after an abort or a failure), so the daemon erases exactly those. `typed` is the only place the broker says how far
+  it got: the `error` of a secret or erase step is a fixed text without a count (`typing stopped`, `the keyboard
+  failed while typing`, or a reason found before the first character), and the daemon must not put `typed` in its
+  `note` or its log either.
 - `{"erase":n}`: n Backspaces (the daemon's abort after a partial secret).
 
 ## Approvers ↔ broker
@@ -158,13 +183,30 @@ same messages, wrapped (below). Each WebSocket message is one JSON object.
 | A→B | `{"op":"decision","decision":env}`, `{"op":"roster","roster":env}` (an owner's new roster), `{"op":"pairing","pairing":env}` (owner-signed, `t = "pairing"`, payload `{"v":1,"hash":b64(SHA-256 of the token),"expires":n}`), `{"op":"unlock","unlock":env}` (`t = "unlock"`, payload `{"v":1,"broker":kid,"target":kid,"approver":id,"nonce":b64,"issued":n}`, signed by the approver's transport key: neither the relay nor the JetKVM can make a locked Mac ask for its password), `{"op":"sync"}` (asks for the roster and the pending requests) |
 | new→B | `{"op":"enroll","enroll":env}` with `t = "enroll"`, payload `{"v":1,"pairing":b64(SHA-256 of the token),"approver":{…roster approver…},"mac":b64}`, signed by the new presence key |
 
+Routes: an approver may be on a direct socket and on the relay at once (BlitzKVM on a Mac is). The broker seals a
+message once per approver and sends that box over the approver's direct sockets. It also sends it through the relay
+when the approver has no direct socket, when a direct socket didn't take it, and when none of its direct sockets
+has sent anything for 25 s: an approver pings its direct socket every 20 s (`{"op":"ping"}`, answered with
+`{"op":"pong"}`), so a longer silence means the socket may be half-open, which the broker otherwise learns only
+when it closes the socket after 45 s of silence. A new request always goes both ways. An approver therefore may get
+a message twice and must take the second for what it has (a request and a screen by the ask's id, a status by its
+request, a roster by `seq`).
+
 Screen: when a request comes in, a broker that can (the JetKVM: its HDMI capture) takes one picture of the
 target's screen and sends it after the request, without a push, as `{"op":"screen","screen":env,"jpeg":b64}`:
 `t = "screen"`, payload `{"v":1,"request":ask id,"taken":n,"sha256":b64}`, signed by the broker key; the JPEG
-(baseline, at most 64 KiB, about 640 pixels wide) travels beside the envelope, bound by its hash, so it is
-base64-encoded once. A sync sends it again with its open request. Approvers show it with the request only when the
-signature and the hash check out and the request is open; a broker that takes none (no capture, no signal, a grab
-already running) just sends none.
+(baseline, at most 640 pixels wide) travels beside the envelope, bound by its hash, so it is base64-encoded once. A
+sync sends it again with its open request. Approvers show it with the request only when the signature and the hash
+check out and the request is open; a broker that takes none (no capture, no signal, a grab already running) just
+sends none.
+
+- **Size:** a verifier accepts a JPEG of up to 64 KiB. The broker sends at most 35,926 bytes: the JPEG is base64 in
+  the sealed message and the box is base64 again in its frame, so the frame is about 1.78 times the JPEG plus 600
+  bytes, and it must fit the 64 KiB message limit of an approver's WebSocket and of the relay (the broker keeps
+  1 KiB to spare; `screenBudget` in `approval/broker/screen.go` computes it). Older brokers sent up to 64 KiB, a
+  frame of 117 KiB, which a receiver with a 64 KiB limit can't take: receivers should take messages of 128 KiB.
+- **What fits:** a usual desktop keeps its 640 pixels at JPEG quality 70 to 40. A screen that is small text from edge
+  to edge travels at quality 30 and as much smaller as it must (about 490 pixels wide for a 16:9 screen).
 
 Pairing: an owner makes a one-time token (5 minutes), tells the broker only its hash through `pairing`, and shows the
 token in a QR code with the broker's id, key and seal key, the relay URL and the roster's current `seq`. The new device
@@ -178,6 +220,43 @@ and not older than the QR code's `seq`.
 Delivery: an owner's app sends its open pairings again with every `sync` (when a channel comes up), and keeps its
 newest roster pending until the broker answers with it: a broker that answers a `sync` with an older roster gets the
 pending one again. A closed pairing code is forgotten at once (its enrollment is no longer offered).
+
+## The broker's log and recent events
+
+Not part of the wire protocol, but what tells why a request failed. The broker writes one line per step of a
+request's life to its log (`Config.Logf`; on the JetKVM `/userdata/jetkvm/last.log`, component `approvals`, which the
+firmware must write at its default log level) and keeps the last 200 as `recent` in `getApprovalsState`'s answer (`{"at":unix,"id":…,"kind":…,"state":…,"by":…,"step":…,
+"detail":…,"ms":n,"note":…}`; `title` only on the `ask` line). A line is `approvals: req <ask id> <step> <detail>`:
+
+| Step | Detail |
+|---|---|
+| `ask` | `kind=… target=… secret=… expires=60s`, and `clock=-12s` when the target's clock is 2 s or more from the broker's |
+| `rejected` | `kind=… target=… code=… reason="…"` (the id is `-` when the ask has none) |
+| `offered` | `approvers=2 direct=1 relay=2 none=0 in 9ms`: how many approvers, and how many of them over a direct socket, through the relay, and not at all |
+| `repeat` | `n=1 phones=1 direct=0 relay=1 none=0`: a repeated push |
+| `screen` / `no-screen` | `bytes=31234 size=640x268 in 412ms approvers=…` / `reason="…" in 6000ms` |
+| `decided` | `decision=approve by=<approver id> name="…" grant=10 secret=true after=3200ms target=told`: the daemon's link took the decision (`target=lost`: it was closing or full and didn't; `target=gone`: no daemon to tell) |
+| `decision-refused` / `decision-ignored` | `from=<approver id> reason="…"` (a failed check; a decision for a request that is no longer pending) |
+| `step` | `seq=1 click x=0.7012 y=0.5540 ok in 245ms`, `seq=2 secret ok`, `seq=3 keys n=1 ok in 52ms`, `seq=4 erase failed error="…"`. A secret step says `ok`, `partial` (some characters went in) or `failed`, an erase step `ok` or `failed`, with no count and no time: either tells the secret's length (a character takes about 50 ms) |
+| `abort`, `confirmed`, `ignored` | the daemon stopped a step; confirmed a `done`; said something about a request that had ended |
+| `finished` | `state=done note="…" total=5400ms after-decision=2100ms` |
+
+Times are the broker's: `after` and `total` from the ask's arrival, `after-decision` from the decision's. No line and
+no event holds a secret, a key or a key stroke, or anything that tells a secret's length: a click's place and a count
+of keys, but no count or time of a secret or erase step. `total` and `after-decision` stay: they mix the secret
+with clicks, the daemon's waits and the round trips. The log's own timestamps (whole seconds on the JetKVM) bound the
+typing time only to about 20 characters a second. An ask's title appears only in `recent` (a command line may hold a
+secret), never in the log. Text from the daemon (`note`, errors) is quoted and cut at 200 bytes. `recent` is a ring:
+the 201st line replaces the oldest.
+
+The broker also logs, without a request id, what it drops: boxes it can't open or that are over an approver's budget,
+decisions for requests it doesn't have or while its clock isn't set, unlock requests it doesn't forward, and
+connections it closes because the other end stopped reading. Peers who haven't authenticated can cause some of these
+lines at will, and each goes to the JetKVM's flash, so those are limited to one per reason in 10 s: a refused approver
+auth (`approver auth refused`), a new device's box while no pairing is open (`box from a new device without a
+pairing`) and a box that doesn't open (`box that doesn't open`). Once the window has passed, one line says how many
+it left out: `approvals: not logged: 29 more of "approver auth refused" within 10s`. A flood of boxes from one id is
+said once per window too (`boxes from … dropped: more than its 40 in 10s`).
 
 ## Maintenance: owner → target daemon
 

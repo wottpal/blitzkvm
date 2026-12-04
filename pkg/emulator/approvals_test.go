@@ -157,8 +157,11 @@ func TestApprovalsOverTheEmulator(t *testing.T) {
 	if s, err := wire.VerifyScreen(&roster, &shotEnv, picture); err != nil || s.Request != sudoID {
 		t.Fatalf("screen: %v", err)
 	}
-	if _, err := jpeg.Decode(bytes.NewReader(picture)); err != nil {
-		t.Fatalf("screen jpeg: %v", err)
+	// The test pattern's desktop is a screen full of text: it travels a
+	// little smaller than 640 pixels, in a frame every receiver takes
+	// (64 KiB with the box's and the frame's base64).
+	if cfg, err := jpeg.DecodeConfig(bytes.NewReader(picture)); err != nil || cfg.Width < 480 || cfg.Width > 640 || len(picture) > 36<<10 {
+		t.Fatalf("screen jpeg: %v, %d wide, %d bytes", err, cfg.Width, len(picture))
 	}
 	approve(reqEnv, "")
 	if m := read(); string(m["op"]) != `"decision"` {
@@ -186,6 +189,31 @@ func TestApprovalsOverTheEmulator(t *testing.T) {
 	// The session's input is held from the approval on, before any step.
 	if strings.Join(got, "|") != "hold true|click 0.7500,0.6000|stroke 04:00|stroke 05:00" {
 		t.Fatalf("inputs %v", got)
+	}
+	// getApprovalsState's recent events are each request's timeline: what
+	// the broker did, how long it took, and no key. A secret's step has no
+	// time and no count: either would tell the password's length.
+	var steps []string
+	for _, e := range b.State().Recent {
+		if e.ID != id {
+			continue
+		}
+		steps = append(steps, e.Step)
+		secret := strings.Contains(e.Detail, "secret") || strings.Contains(e.Detail, "erase")
+		if e.Step == "step" && (strings.Contains(e.Detail, "04") && !strings.Contains(e.Detail, "click") ||
+			strings.Contains(e.Detail, " in ") == secret) {
+			t.Fatalf("step event %+v", e)
+		}
+	}
+	// The screen's line comes when its picture is taken, here or later.
+	var rest []string
+	for _, s := range steps {
+		if s != "screen" && s != "no-screen" {
+			rest = append(rest, s)
+		}
+	}
+	if strings.Join(rest, " ") != "ask offered decided step step" {
+		t.Fatalf("timeline %v", steps)
 	}
 }
 

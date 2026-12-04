@@ -17,18 +17,25 @@ type relayConn struct {
 	out  chan []byte
 	done chan struct{}
 	once sync.Once
+	logf func(format string, args ...any)
 }
 
-func (r *relayConn) send(msg any) {
+// send queues one message for the relay; false when the connection is gone
+// or doesn't take it.
+func (r *relayConn) send(msg any) bool {
 	data, err := json.Marshal(msg)
 	if err != nil {
-		return
+		return false
 	}
 	select {
 	case r.out <- data:
+		return true
 	case <-r.done:
+		return false
 	default:
+		r.logf("approvals: relay: its connection didn't take %d messages; closed", cap(r.out))
 		go r.close() // closing may wait on the relay
+		return false
 	}
 }
 
@@ -112,7 +119,7 @@ func (b *Broker) relaySession(ctx context.Context, base string, changed <-chan s
 	if err != nil {
 		return err
 	}
-	r := &relayConn{c: c, out: make(chan []byte, 1024), done: make(chan struct{})}
+	r := &relayConn{c: c, out: make(chan []byte, 1024), done: make(chan struct{}), logf: b.cfg.Logf}
 	defer r.close()
 	// Only another relay (or none) ends the session: a roster that keeps
 	// the relay is sent through it, to the approvers it just admitted too.
@@ -168,6 +175,11 @@ func (b *Broker) relaySession(ctx context.Context, base string, changed <-chan s
 			select {
 			case data := <-r.out:
 				if err := c.Write(ctx, data); err != nil {
+					select {
+					case <-r.done: // closed on purpose
+					default:
+						b.cfg.Logf("approvals: relay: write failed: %v", err)
+					}
 					r.close()
 					return
 				}

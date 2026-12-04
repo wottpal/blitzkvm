@@ -471,11 +471,19 @@ type KeyMap struct {
 var SafeKeys = map[byte]string{0x28: "Return", 0x29: "Escape", 0x2B: "Tab", 0x2A: "Backspace",
 	0x39: "Caps Lock", 0: "none"}
 
+// Errors for a step's keys. They name no key: the broker logs them and
+// sends them back, and a key map's strokes at a secret's first character
+// would tell that character.
+var (
+	ErrKeysStep = errors.New("a keys step may press only Return, Escape, Tab, Backspace, Caps Lock and Shift")
+	ErrKeyMap   = errors.New("the key map has a stroke that types no character")
+)
+
 // CheckKeys accepts only SafeKeys with Shift at most.
 func CheckKeys(strokes []Stroke) error {
 	for _, s := range strokes {
 		if _, ok := SafeKeys[s[0]]; !ok {
-			return fmt.Errorf("key 0x%02x isn't allowed in a keys step", s[0])
+			return ErrKeysStep
 		}
 		if s[1]&^0x22 != 0 { // left/right Shift only
 			return errors.New("only Shift may accompany a keys step")
@@ -509,7 +517,7 @@ func (m *KeyMap) Check(secret []byte) (int, error) {
 		}
 		for _, s := range strokes {
 			if !CharStroke(s) {
-				return 0, fmt.Errorf("the key map has a stroke that types no character (0x%02x, modifiers 0x%02x)", s[0], s[1])
+				return 0, ErrKeyMap
 			}
 		}
 		rest = rest[size:]
@@ -540,7 +548,7 @@ func (m *KeyMap) Chars(secret string) ([][]Stroke, error) {
 		}
 		for _, s := range strokes {
 			if !CharStroke(s) {
-				return nil, fmt.Errorf("the key map has a stroke that types no character (0x%02x, modifiers 0x%02x)", s[0], s[1])
+				return nil, ErrKeyMap
 			}
 		}
 		out = append(out, strokes)

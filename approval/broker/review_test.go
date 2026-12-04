@@ -231,7 +231,7 @@ func TestReviewStoredRosterForAnotherBroker(t *testing.T) {
 	store := h.b.cfg.Store.(*memStore)
 	data, _ := store.Load(rosterFile)
 	fresh := &memStore{files: map[string][]byte{rosterFile: data}} // no key file: new keys
-	b2, err := New(Config{Store: fresh, HID: &fakeHID{}, Logf: t.Logf})
+	b2, err := New(Config{Store: fresh, HID: &fakeHID{}, Logf: newTestLog(t).Logf})
 	if err != nil {
 		t.Fatalf("New refused: %v", err)
 	}

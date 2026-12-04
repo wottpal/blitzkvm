@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -47,6 +48,65 @@ func (s *memStore) Remove(name string) error {
 	defer s.mu.Unlock()
 	delete(s.files, name)
 	return nil
+}
+
+// testLog is a broker's log in a test: its lines for checks, and shown with
+// -v until the test ends (the broker's goroutines may log after that, which
+// a test's own log doesn't allow).
+type testLog struct {
+	mu     sync.Mutex
+	t      testing.TB
+	closed bool
+	lines  []string
+}
+
+func newTestLog(t testing.TB) *testLog {
+	l := &testLog{t: t}
+	t.Cleanup(func() {
+		l.mu.Lock()
+		l.closed = true
+		l.mu.Unlock()
+	})
+	return l
+}
+
+func (l *testLog) Logf(format string, args ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	line := fmt.Sprintf(format, args...)
+	l.lines = append(l.lines, line)
+	if !l.closed {
+		l.t.Log(line)
+	}
+}
+
+// find returns the lines that contain every part.
+func (l *testLog) find(parts ...string) []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var found []string
+next:
+	for _, line := range l.lines {
+		for _, p := range parts {
+			if !strings.Contains(line, p) {
+				continue next
+			}
+		}
+		found = append(found, line)
+	}
+	return found
+}
+
+// wait returns the first line that contains every part, once there is one.
+func (l *testLog) wait(parts ...string) string {
+	l.t.Helper()
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		if found := l.find(parts...); len(found) > 0 {
+			return found[0]
+		}
+	}
+	l.t.Fatalf("no log line with %q in:\n%s", parts, strings.Join(l.find(), "\n"))
+	return ""
 }
 
 // fakeHID records what the broker pressed.
@@ -130,7 +190,7 @@ type party struct {
 	id                  string
 }
 
-func newParty(t *testing.T) *party {
+func newParty(t testing.TB) *party {
 	p, _ := wire.NewSigningKey()
 	tr, _ := wire.NewSigningKey()
 	s, _ := wire.NewSealKey()
@@ -145,7 +205,7 @@ func (p *party) approver(name, platform string) wire.Approver {
 type harness struct {
 	// offset runs the broker's clock ahead of the real one.
 	offset atomic.Int64
-	t      *testing.T
+	t      testing.TB
 	b      *Broker
 	hid    *fakeHID
 	synced bool
@@ -154,17 +214,43 @@ type harness struct {
 	target *wire.SigningKey
 	roster wire.Roster
 	ctx    context.Context
+	log    *testLog
+	// wrap, when set, stands between the broker and an approver's socket.
+	wrap func(Conn) Conn
 }
 
-func newHarness(t *testing.T) *harness {
-	h := &harness{t: t, hid: &fakeHID{}, synced: true, mac: newParty(t), phone: newParty(t)}
+// now is the broker's clock.
+func (h *harness) now() time.Time { return time.Now().Add(time.Duration(h.offset.Load())) }
+
+// setApprovers replaces the roster's approvers (the first one owns it).
+func (h *harness) setApprovers(parties ...*party) {
+	h.t.Helper()
+	next := h.roster
+	next.Seq++
+	next.Approvers = nil
+	for i, p := range parties {
+		platform := "macos"
+		if i%2 == 1 {
+			platform = "ios"
+		}
+		next.Approvers = append(next.Approvers, p.approver(fmt.Sprintf("Approver %d", i+1), platform))
+	}
+	env, _ := wire.Sign(h.mac.presence, "roster", next)
+	if err := h.b.acceptRoster(env); err != nil {
+		h.t.Fatal(err)
+	}
+	h.roster = next
+}
+
+func newHarness(t testing.TB) *harness {
+	h := &harness{t: t, hid: &fakeHID{}, synced: true, mac: newParty(t), phone: newParty(t), log: newTestLog(t)}
 	h.target, _ = wire.NewSigningKey()
 	var cancel context.CancelFunc
 	h.ctx, cancel = context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	b, err := New(Config{Store: &memStore{files: map[string][]byte{}}, HID: h.hid,
 		Now:    func() time.Time { return time.Now().Add(time.Duration(h.offset.Load())) },
-		Synced: func() bool { return h.synced }, Logf: t.Logf})
+		Synced: func() bool { return h.synced }, Logf: h.log.Logf})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +268,7 @@ func newHarness(t *testing.T) *harness {
 
 // daemon is a fake target daemon on the link.
 type daemon struct {
-	t    *testing.T
+	t    testing.TB
 	conn net.Conn
 	r    *bufio.Scanner
 }
@@ -237,21 +323,30 @@ func (d *daemon) read() map[string]any {
 }
 
 func (d *daemon) ask(key *wire.SigningKey, kind, secret string, grantable bool) (string, *wire.Envelope) {
-	now := time.Now().Unix()
-	id := wire.RandomID()
-	by := ""
-	if kind == wire.KindUnlock {
-		by = "0123456789abcdef01234567"
-	}
-	env, _ := wire.Sign(key, "ask", wire.Ask{V: 1, ID: id, Target: key.ID(), Kind: kind, Title: "test " + kind,
-		Secret: secret, Grantable: grantable, RequestedBy: by, Nonce: wire.Nonce(32), Issued: now, Expires: now + 60})
-	d.send(map[string]any{"op": "ask", "ask": env})
-	return id, env
+	return d.askWith(key, key.ID(), kind, func(a *wire.Ask) { a.Secret, a.Grantable = secret, grantable })
 }
+
+// askWith sends an ask signed by key for target, after change (when set).
+func (d *daemon) askWith(key *wire.SigningKey, target, kind string, change func(*wire.Ask)) (string, *wire.Envelope) {
+	now := time.Now().Unix()
+	ask := wire.Ask{V: 1, ID: wire.RandomID(), Target: target, Kind: kind, Title: "test " + kind,
+		Secret: wire.SecretNone, Nonce: wire.Nonce(32), Issued: now, Expires: now + 60}
+	if kind == wire.KindUnlock {
+		ask.RequestedBy = "0123456789abcdef01234567"
+	}
+	if change != nil {
+		change(&ask)
+	}
+	env, _ := wire.Sign(key, "ask", ask)
+	d.send(map[string]any{"op": "ask", "ask": env})
+	return ask.ID, env
+}
+
+func newScanner(c net.Conn) *bufio.Scanner { return bufio.NewScanner(c) }
 
 // approverClient is a fake approver on a direct WebSocket.
 type approverClient struct {
-	t    *testing.T
+	t    testing.TB
 	p    *party
 	conn *chanConn
 	h    *harness
@@ -259,7 +354,11 @@ type approverClient struct {
 
 func (h *harness) connectApprover(p *party) *approverClient {
 	mine, theirs := connPair()
-	go h.b.ServeApprover(h.ctx, theirs)
+	var served Conn = theirs
+	if h.wrap != nil {
+		served = h.wrap(theirs)
+	}
+	go h.b.ServeApprover(h.ctx, served)
 	a := &approverClient{t: h.t, p: p, conn: mine, h: h}
 	var hello map[string]any
 	_ = json.Unmarshal(a.raw(), &hello)
@@ -309,7 +408,7 @@ func (a *approverClient) sendBox(m any) {
 	_ = a.conn.Write(a.h.ctx, mustJSON(map[string]any{"op": "box", "box": wire.Bytes(box)}))
 }
 
-func envFrom(t *testing.T, v any) *wire.Envelope {
+func envFrom(t testing.TB, v any) *wire.Envelope {
 	var env wire.Envelope
 	if err := json.Unmarshal(mustJSON(v), &env); err != nil {
 		t.Fatal(err)
@@ -318,15 +417,27 @@ func envFrom(t *testing.T, v any) *wire.Envelope {
 }
 
 func (a *approverClient) decide(reqEnv *wire.Envelope, decision string, key *wire.SigningKey, secret string) {
+	a.decideWith(reqEnv, func(d *wire.Decision) { d.Decision = decision }, key, secret)
+}
+
+// decideWith sends an approval, after change (when set).
+func (a *approverClient) decideWith(reqEnv *wire.Envelope, change func(*wire.Decision), key *wire.SigningKey, secret string) {
+	a.sendBox(map[string]any{"op": "decision", "decision": a.decision(reqEnv, change, key, secret)})
+}
+
+func (a *approverClient) decision(reqEnv *wire.Envelope, change func(*wire.Decision), key *wire.SigningKey, secret string) *wire.Envelope {
 	var req wire.Request
 	_ = reqEnv.Peek(&req)
-	d := wire.Decision{V: 1, Request: reqEnv.DigestHex(), Ask: req.Ask.DigestHex(), Decision: decision,
+	d := wire.Decision{V: 1, Request: reqEnv.DigestHex(), Ask: req.Ask.DigestHex(), Decision: wire.Approve,
 		Approver: a.p.id, Issued: time.Now().Unix()}
 	if secret != "" {
 		d.Secret, _ = wire.SealSecret(req.Seal, reqEnv.Digest(), []byte(secret))
 	}
+	if change != nil {
+		change(&d)
+	}
 	env, _ := wire.Sign(key, "decision", d)
-	a.sendBox(map[string]any{"op": "decision", "decision": env})
+	return env
 }
 
 func TestSudoApprovedEndToEnd(t *testing.T) {
@@ -550,7 +661,7 @@ func TestRelayCarriesRequestsAndDecisions(t *testing.T) {
 	h.ctx, cancel = context.WithCancel(context.Background())
 	defer cancel()
 	relayEnds := make(chan *chanConn, 4)
-	b, err := New(Config{Store: &memStore{files: map[string][]byte{}}, HID: h.hid, Logf: t.Logf,
+	b, err := New(Config{Store: &memStore{files: map[string][]byte{}}, HID: h.hid, Logf: newTestLog(t).Logf,
 		DialRelay: func(ctx context.Context, url string) (Conn, error) {
 			mine, theirs := connPair()
 			relayEnds <- mine
@@ -626,7 +737,7 @@ func TestRelayCarriesNewRosterToNewApprover(t *testing.T) {
 	h.ctx, cancel = context.WithCancel(context.Background())
 	defer cancel()
 	relayEnds := make(chan *chanConn, 4)
-	b, err := New(Config{Store: &memStore{files: map[string][]byte{}}, HID: h.hid, Logf: t.Logf,
+	b, err := New(Config{Store: &memStore{files: map[string][]byte{}}, HID: h.hid, Logf: newTestLog(t).Logf,
 		DialRelay: func(ctx context.Context, url string) (Conn, error) {
 			mine, theirs := connPair()
 			relayEnds <- mine
@@ -707,7 +818,7 @@ func TestRepeatsUntilAnswered(t *testing.T) {
 			h.ctx, cancel = context.WithCancel(context.Background())
 			defer cancel()
 			relayEnds := make(chan *chanConn, 4)
-			b, err := New(Config{Store: &memStore{files: map[string][]byte{}}, HID: h.hid, Logf: t.Logf,
+			b, err := New(Config{Store: &memStore{files: map[string][]byte{}}, HID: h.hid, Logf: newTestLog(t).Logf,
 				Now:    func() time.Time { return time.Now().Add(time.Duration(h.offset.Load())) },
 				Synced: func() bool { return true },
 				DialRelay: func(ctx context.Context, url string) (Conn, error) {

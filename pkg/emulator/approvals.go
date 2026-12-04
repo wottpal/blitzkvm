@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/rs/zerolog"
 	"github.com/wottpal/blitzkvm/approval/broker"
 	"github.com/wottpal/blitzkvm/approval/wire"
 	"github.com/wottpal/blitzkvm/pkg/logging"
@@ -109,7 +110,10 @@ func (s *Server) startApprovals() error {
 			return err
 		}
 	}
-	log := logging.Subsystem("emulator")
+	// The broker's log is each request's timeline and what it refused or
+	// dropped. The emulator writes it at any log level (the default hides
+	// info), as a device must write it where its owner finds it.
+	log := logging.Subsystem("emulator").Level(zerolog.InfoLevel)
 	b, err := broker.New(broker.Config{
 		Store: dirStore{dir: dir},
 		HID:   approvalsHID{s: s},

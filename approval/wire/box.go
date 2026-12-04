@@ -15,7 +15,12 @@ const (
 	infoBox    = "BKA1 box"
 	infoSecret = "BKA1 secret"
 	encSize    = 65
+	tagSize    = 16
 )
+
+// BoxOverhead is how much longer a box is than what it seals: the HPKE
+// encapsulated key and the AEAD tag.
+const BoxOverhead = encSize + tagSize
 
 // SealKey is a P-256 key-agreement key that opens boxes.
 type SealKey struct{ Private *ecdh.PrivateKey }
@@ -71,7 +76,7 @@ func seal(to []byte, info string, aad, plaintext []byte) ([]byte, error) {
 var ErrOpen = errors.New("box doesn't open")
 
 func (k *SealKey) open(box []byte, info string, aad []byte) ([]byte, error) {
-	if len(box) < encSize+16 {
+	if len(box) < BoxOverhead {
 		return nil, ErrOpen
 	}
 	priv, err := hpke.KEM_P256_HKDF_SHA256.Scheme().UnmarshalBinaryPrivateKey(k.Private.Bytes())
