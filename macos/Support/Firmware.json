@@ -2,9 +2,9 @@
   "builds": [
     {
       "kind": "blitzkvm",
-      "tag": "release/0.5.10-fork.1",
-      "sha256": "1e3c70b891bd06d6dbada61107373a3bce1a12744383216328dc540ca966fb2f",
-      "size": 36038648,
+      "tag": "release/0.5.10-fork.2",
+      "sha256": "b723f8ab69ce8b9228724a3f6721ef1d778f27a2cbbcf2c94d198e16b989df5c",
+      "size": 36096144,
       "features": [
         "hidrpcWheel",
         "refreshRegions",
