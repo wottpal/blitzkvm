@@ -56,9 +56,9 @@ final class ScreenMatrixTests: XCTestCase {
 
     /// The ask's plan, from the prompt as the agent reports it (with when it
     /// first saw the window).
-    func plan(_ p: PromptModel, in sim: Sim, secret: Bool = false) -> ScreenPlan {
+    func plan(_ p: PromptModel, in sim: Sim, secret: Bool = false, other: AppRef? = nil) -> ScreenPlan {
         ScreenPlan(kind: Kind.onePassword, window: sim.seen(p.number), display: sim.display, hasSecret: secret,
-                   previousApp: Sim.terminal, consoleUID: 501)
+                   previousApp: Sim.terminal, otherApp: other, consoleUID: 501)
     }
 
     func dialogPlan(_ d: DialogModel, in sim: Sim, bound: Bool = true, secret: Bool = true) -> ScreenPlan {
@@ -919,6 +919,159 @@ final class ScreenMatrixTests: XCTestCase {
         let run = drive(sim, plan(p, in: sim, secret: true))
         assertFailed(run, "1Password had the keyboard before the click; nothing was typed", in: sim, within: 1)
         XCTAssertTrue(sim.steps.isEmpty)
+        XCTAssertTrue(sim.activated.isEmpty, "no app to bring to the front: nothing changes on the screen")
+    }
+
+    /// 1Password locked with its main window open: the main window's
+    /// password field has the keyboard when the prompt comes up (seen on the
+    /// target, macOS 27, 1Password 8). Another app in front makes it let go;
+    /// then the click gives it back, to the prompt's field, or, where the
+    /// click only brought 1Password to the front, to the main window's: both
+    /// unlock 1Password with this password. Nothing is clicked or typed
+    /// before it let go.
+    func testLockedPromptWithItsMainWindowHoldingTheKeyboard() {
+        for latency in [0.01, 0.4] {
+            for letGo in [0.05, 0.8] {
+                for onlyActivates in [false, true] {
+                    for lines in [PromptModel.Lines.one, .two] {
+                        let context = "agent \(latency) s, lets go after \(letGo) s, first click only activates: \(onlyActivates), \(lines)"
+                        let sim = Sim()
+                        sim.agent.latency = latency
+                        sim.onePasswordLetsGo = letGo
+                        sim.mainWindowField = true
+                        sim.frontmost = Sim.onePasswordApp
+                        sim.console.secureInputPID = 7000
+                        let p = PromptModel(sim, centeredOn: sim.display, lines: lines, locked: true)
+                        p.firstClickOnlyActivates = onlyActivates
+                        sim.secret = p.password
+                        let run = drive(sim, plan(p, in: sim, secret: true, other: Sim.terminal))
+                        assertDone(run, "unlocked 1Password and authorized", in: sim, within: Budget.lockedPrompt + 2, context)
+                        XCTAssertEqual(sim.activated.first, Sim.terminal, context)
+                        guard let letGoAt = sim.letGoAt, let first = sim.clicks.first else {
+                            XCTFail("\(context): 1Password never let go, or nothing was clicked")
+                            continue
+                        }
+                        XCTAssertGreaterThan(first.at, letGoAt, "\(context): a click before 1Password let go")
+                        XCTAssertTrue(sim.keys.allSatisfy { $0.at > first.at }, "\(context): a key before the click")
+                        XCTAssertTrue(p.unlocked && p.authorized, context)
+                        XCTAssertEqual(sim.violations(prompts: [81]), [], context)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Its secure input stays with another app in front (stuck): the
+    /// keyboard may be anywhere in 1Password, so nothing is clicked or typed,
+    /// and asking again wouldn't help.
+    func testLockedPromptWhose1PasswordKeepsTheKeyboard() {
+        let sim = Sim()
+        sim.onePasswordLetsGo = nil
+        sim.frontmost = Sim.onePasswordApp
+        sim.console.secureInputPID = 7000
+        let p = PromptModel(sim, centeredOn: sim.display, locked: true)
+        sim.secret = p.password
+        let run = drive(sim, plan(p, in: sim, secret: true, other: Sim.terminal))
+        assertFailed(run, "1Password kept the keyboard with another app in front; nothing was typed", in: sim, within: 2.5)
+        XCTAssertFalse(run.report.again)
+        XCTAssertEqual(sim.activated, [Sim.terminal, Sim.onePasswordApp], "1Password, which was in front, comes back")
+        XCTAssertTrue(sim.steps.isEmpty)
+    }
+
+    /// It lets go, and takes the keyboard back at once although it is at
+    /// the back: no word on where the keyboard is, nothing is clicked.
+    func testLockedPromptWhose1PasswordTakesTheKeyboardBack() {
+        for back in [0.01, 0.1] {
+            let sim = Sim()
+            sim.onePasswordTakesBack = back
+            sim.frontmost = Sim.onePasswordApp
+            sim.console.secureInputPID = 7000
+            let p = PromptModel(sim, centeredOn: sim.display, locked: true)
+            sim.secret = p.password
+            let run = drive(sim, plan(p, in: sim, secret: true, other: Sim.terminal))
+            assertFailed(run, "1Password kept the keyboard with another app in front; nothing was typed", in: sim, within: 2.5,
+                         "back after \(back) s")
+            XCTAssertTrue(sim.steps.isEmpty, "back after \(back) s")
+        }
+    }
+
+    /// After the click, before the password, another app comes to the front
+    /// while 1Password's secure input stays (stuck): keys would go to that
+    /// app, so none is sent. (While the password is typed only secure input
+    /// is watched: a field gives it up when its app goes to the back.)
+    func testLockedPromptNeverTypesWhileAnotherAppIsInFront() {
+        let sim = Sim()
+        let p = PromptModel(sim, centeredOn: sim.display, locked: true)
+        sim.clickHandlers.append { _ in sim.after(0.14) { sim.frontmost = Sim.terminal } }
+        sim.secret = p.password
+        let run = drive(sim, plan(p, in: sim, secret: true, other: Sim.terminal))
+        assertFailed(run, "the password field lost the keyboard before typing", in: sim, within: Budget.lockedPrompt)
+        XCTAssertFalse(sim.keys.contains { KeyLayout.isCharStroke($0.stroke) || $0.stroke[0] == 0x28 })
+        XCTAssertEqual(sim.violations(prompts: [81]), [])
+    }
+
+    /// The other app doesn't come to the front (it quit, or macOS refused):
+    /// nothing is clicked, 1Password stays in front, and it is asked again.
+    func testLockedPromptWhenTheOtherAppDoesntComeToTheFront() {
+        let sim = Sim()
+        sim.refusesFront = [Sim.terminal.bundle!]
+        sim.frontmost = Sim.onePasswordApp
+        sim.console.secureInputPID = 7000
+        let p = PromptModel(sim, centeredOn: sim.display, locked: true)
+        sim.secret = p.password
+        let run = drive(sim, plan(p, in: sim, secret: true, other: Sim.terminal))
+        assertFailed(run, "Terminal didn't come to the front; nothing was clicked", in: sim, within: 2)
+        XCTAssertTrue(run.report.again)
+        XCTAssertTrue(sim.steps.isEmpty)
+        XCTAssertEqual(sim.console.secureInputPID, 7000)
+    }
+
+    /// Someone types (into 1Password's own window, at the Mac or through the
+    /// JetKVM): the front stays where it is until nobody typed for 2 s, so
+    /// the rest of what they type never lands in the other app; while they
+    /// keep typing, nothing happens and it is asked again.
+    func testLockedPromptWaitsForNobodyTyping() {
+        for until in [1.0, 30.0] {
+            let context = "typing until \(until) s"
+            let sim = Sim()
+            sim.mainWindowField = true
+            sim.frontmost = Sim.onePasswordApp
+            sim.console.secureInputPID = 7000
+            sim.userTypes(from: 0, to: until)
+            let p = PromptModel(sim, centeredOn: sim.display, locked: true)
+            sim.secret = p.password
+            let run = drive(sim, plan(p, in: sim, secret: true, other: Sim.terminal))
+            if until < 30 {
+                assertDone(run, "unlocked 1Password and authorized", in: sim, within: Budget.lockedPrompt + 4, context)
+                XCTAssertGreaterThan(sim.letGoAt ?? 0, until + AgentFacts.typingWindow, "\(context): the front moved while someone typed")
+                XCTAssertEqual(sim.violations(prompts: [81]), [], context)
+            } else {
+                assertFailed(run, "someone is typing on the computer; nothing was clicked", in: sim, within: 4.5, context)
+                XCTAssertTrue(run.report.again, context)
+                XCTAssertTrue(sim.activated.isEmpty, context)
+                XCTAssertTrue(sim.steps.isEmpty, context)
+            }
+        }
+    }
+
+    /// The prompt goes, or another one comes up, while 1Password is to let
+    /// go: nothing is clicked.
+    func testLockedPromptThatChangesWhile1PasswordLetsGo() {
+        for second in [false, true] {
+            let sim = Sim()
+            sim.onePasswordLetsGo = second ? 0.6 : nil
+            sim.console.secureInputPID = 7000
+            let p = PromptModel(sim, centeredOn: sim.display, locked: true)
+            sim.secret = p.password
+            let asked = plan(p, in: sim, secret: true, other: Sim.terminal)
+            sim.after(0.3) {
+                if second { _ = PromptModel(sim, number: 82, x: 40, y: 40, locked: true) } else { p.close() }
+            }
+            let run = drive(sim, asked)
+            assertFailed(run, second ? "more than one 1Password prompt is up; nothing was typed" : "the 1Password prompt went away",
+                         in: sim, within: 2.5, second ? "second prompt" : "prompt went")
+            XCTAssertTrue(sim.steps.isEmpty, second ? "second prompt" : "prompt went")
+        }
     }
 
     /// Finding 2: 1Password reuses the approved prompt's window (the same

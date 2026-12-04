@@ -259,6 +259,7 @@ extension Daemon {
                 continue
             }
             p.plan = ScreenPlan(kind: Kind.onePassword, window: prompt, display: display, previousApp: previous,
+                                otherApp: previous.flatMap { Holders.isUserApp($0) ? $0 : nil } ?? lastOtherApp,
                                 consoleUID: console.uid)
             p.screen = .prompt(key)
             track.askID = p.ask.id

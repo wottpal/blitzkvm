@@ -78,7 +78,20 @@ final class Sim: ScreenIO {
 
     var facts: AgentFacts {
         AgentFacts(frontmost: frontmost, windows: windows, display: display, inputSource: inputSource, keyMap: keyMap,
-                   capsLock: capsLock)
+                   capsLock: capsLock, typedLately: t - lastKeyAt < AgentFacts.typingWindow)
+    }
+
+    /// When a key last went down, from the JetKVM or from someone at the Mac.
+    private(set) var lastKeyAt = -TimeInterval.infinity
+
+    /// Someone types (not into anything the driver checks) from `from` to
+    /// `to`, a key every 0.2 s.
+    func userTypes(from: TimeInterval, to: TimeInterval) {
+        var at = from
+        while at <= to {
+            self.at(at) { self.lastKeyAt = self.t }
+            at += 0.2
+        }
     }
 
     /// When the agent first saw each window number (as AgentCore stamps
@@ -151,6 +164,8 @@ final class Sim: ScreenIO {
         var stroke: Stroke
         /// Who had secure input then.
         var holder: Int32?
+        /// The app in front then: it gets the keys.
+        var front: Int32?
     }
 
     private(set) var steps: [Step] = []
@@ -197,9 +212,36 @@ final class Sim: ScreenIO {
     func log(_ line: String) { logs.append(String(format: "%6.2f %@", t, line)) }
     func pause(_ seconds: TimeInterval) { advance(to: t + seconds) }
 
+    /// 1Password's password fields give secure input up this long after
+    /// another app came to the front; nil: it stays (stuck).
+    var onePasswordLetsGo: TimeInterval? = 0.1
+    /// ... and take it back this long after, although they're at the back.
+    var onePasswordTakesBack: TimeInterval?
+    /// Apps (by bundle) that don't come to the front when asked.
+    var refusesFront: Set<String> = []
+    /// When it last did.
+    private(set) var letGoAt: TimeInterval?
+    /// 1Password's main window is open on its lock screen: whenever 1Password
+    /// comes to the front without its prompt taking the keyboard, the main
+    /// window's password field takes it back.
+    var mainWindowField = false
+
     func activate(_ app: AppRef) {
         activated.append(app)
-        after(0.05) { self.frontmost = app }
+        after(0.05) {
+            guard !(app.bundle.map(self.refusesFront.contains) ?? false) else { return }
+            self.frontmost = app
+            guard app.bundle != OnePassword.bundle, let held = self.console.secureInputPID, self.identities[held] == .onePassword,
+                  let delay = self.onePasswordLetsGo else { return }
+            self.after(delay) {
+                guard self.frontmost == app, self.console.secureInputPID == held else { return }
+                self.console.secureInputPID = nil
+                self.letGoAt = self.t
+                if let back = self.onePasswordTakesBack {
+                    self.after(back) { if self.console.secureInputPID == nil { self.console.secureInputPID = held } }
+                }
+            }
+        }
     }
 
     private var outcomes: [Int: (at: TimeInterval, outcome: StepOutcome)] = [:]
@@ -251,7 +293,8 @@ final class Sim: ScreenIO {
                 time += Double(strokes.count) * broker.stroke
                 at(time) {
                     guard !self.cancelled.contains(ticket) else { return }
-                    strokes.forEach { self.keys.append(Key(at: self.t, stroke: $0, holder: self.console.secureInputPID)) }
+                    strokes.forEach { self.keys.append(Key(at: self.t, stroke: $0, holder: self.console.secureInputPID, front: self.frontmost?.pid)) }
+                    self.lastKeyAt = self.t
                     self.character(c)
                 }
             }
@@ -318,7 +361,8 @@ final class Sim: ScreenIO {
     }
 
     private func key(_ s: Stroke) {
-        keys.append(Key(at: t, stroke: s, holder: console.secureInputPID))
+        keys.append(Key(at: t, stroke: s, holder: console.secureInputPID, front: frontmost?.pid))
+        lastKeyAt = t
         switch (s[0], s[1]) {
         case (0x28, _): returnHandlers.forEach { $0(console.secureInputPID) }
         case (0x2A, _): if let pid = console.secureInputPID, fields[pid]?.isEmpty == false { fields[pid]?.removeLast() }
@@ -332,7 +376,7 @@ final class Sim: ScreenIO {
         secretTyped += 1
         // Caps Lock turns the letters around: a password typed under it is wrong.
         let typed = capsLock ? (c == c.lowercased() ? c.uppercased() : c.lowercased()) : c
-        if let pid = console.secureInputPID {
+        if let pid = console.secureInputPID, identities[pid] != .onePassword || frontmost?.pid == pid {
             fields[pid, default: ""] += typed
         } else {
             stray += typed
@@ -373,6 +417,13 @@ final class Sim: ScreenIO {
         }
         for k in keys where k.stroke[0] == 0x28 && !checked(k.holder) {
             out.append(String(format: "Return at t %.2f while %@ had secure input", k.at, k.holder.map { "pid \($0)" } ?? "nobody"))
+        }
+        // 1Password's secure input with another app in front is stuck: the
+        // keys go to that app.
+        for k in keys where (k.stroke[0] == 0x28 || KeyLayout.isCharStroke(k.stroke)) && k.holder.flatMap({ identities[$0] }) == .onePassword
+            && k.front != k.holder {
+            out.append(String(format: "a key at t %.2f went to pid %@ while 1Password had secure input", k.at,
+                              k.front.map { "\($0)" } ?? "none"))
         }
         let wrong = keys.filter { KeyLayout.isCharStroke($0.stroke) && !checked($0.holder) }.count
         if wrong > 2 * max(slack, 0) || (slack == 0 && !stray.isEmpty) {
@@ -522,6 +573,7 @@ final class PromptModel {
         if firstClickOnlyActivates, !active {
             active = true
             hits.append(.activation)
+            if sim.mainWindowField { sim.after(0.05) { if self.sim.console.secureInputPID == nil { self.sim.console.secureInputPID = self.pid } } }
             return
         }
         active = true

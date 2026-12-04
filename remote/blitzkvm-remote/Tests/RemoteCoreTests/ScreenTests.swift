@@ -227,7 +227,7 @@ final class ScreenDriverTests: XCTestCase {
         for secret in [true, false] {
             let s = FakeScreen()
             s.onStep = { step in
-                if step.click != nil { s.console.secureInputPID = 7000 } // some 1Password field
+                if step.click != nil { s.console.secureInputPID = 7000; s.facts?.frontmost = AppRef(pid: 7000, bundle: OnePassword.bundle, name: "1Password") } // some 1Password field
                 return .ok
             }
             let r = run(s, onePasswordPlan(secret: secret))
@@ -254,7 +254,7 @@ final class ScreenDriverTests: XCTestCase {
     func testLockedPromptTypesThePasswordAfterAClick() {
         let s = lockedScreen()
         s.onStep = { step in
-            if step.click != nil { s.console.secureInputPID = 7000 }
+            if step.click != nil { s.console.secureInputPID = 7000; s.facts?.frontmost = AppRef(pid: 7000, bundle: OnePassword.bundle, name: "1Password") }
             if step.keys == [[0x28, 0]] { s.console.secureInputPID = nil; s.facts?.windows = [] }
             return .ok
         }
@@ -272,6 +272,7 @@ final class ScreenDriverTests: XCTestCase {
         s.onStep = { step in
             if step.click != nil {
                 clicks += 1
+                s.facts?.frontmost = AppRef(pid: 7000, bundle: OnePassword.bundle, name: "1Password")
                 if clicks == 2 { s.console.secureInputPID = 7000 }
             }
             if step.keys == [[0x28, 0]] { s.console.secureInputPID = nil; s.facts?.windows = [] }
@@ -320,7 +321,7 @@ final class ScreenDriverTests: XCTestCase {
     func testAbortWhenTheFieldLosesTheKeyboard() {
         let s = lockedScreen()
         s.onStep = { step in
-            if step.click != nil { s.console.secureInputPID = 7000 }
+            if step.click != nil { s.console.secureInputPID = 7000; s.facts?.frontmost = AppRef(pid: 7000, bundle: OnePassword.bundle, name: "1Password") }
             return .ok
         }
         s.duringSecret = { n in if n == 1 { s.console.secureInputPID = 4000 } }

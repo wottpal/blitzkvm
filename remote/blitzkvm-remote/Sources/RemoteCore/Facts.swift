@@ -16,11 +16,16 @@ public struct AgentFacts: Codable, Equatable {
     /// Strokes per character the active input source's keys type.
     public var keyMap: [String: [Stroke]]?
     public var capsLock: Bool
+    /// A key went down in the last `typingWindow` seconds, on any keyboard
+    /// (the JetKVM's too). nil from an agent that doesn't say.
+    public var typedLately: Bool?
+
+    public static let typingWindow: Double = 2
 
     public init(frontmost: AppRef? = nil, windows: [WindowFact] = [], display: ApprovalKit.Size? = nil,
-                inputSource: String? = nil, keyMap: [String: [Stroke]]? = nil, capsLock: Bool = false) {
+                inputSource: String? = nil, keyMap: [String: [Stroke]]? = nil, capsLock: Bool = false, typedLately: Bool? = false) {
         self.frontmost = frontmost; self.windows = windows; self.display = display
-        self.inputSource = inputSource; self.keyMap = keyMap; self.capsLock = capsLock
+        self.inputSource = inputSource; self.keyMap = keyMap; self.capsLock = capsLock; self.typedLately = typedLately
     }
 }
 
@@ -206,4 +211,11 @@ public enum Holders {
     public static let securityAgent: Set<String> = ["com.apple.SecurityAgent", "com.apple.SecurityAgentHelper",
                                                     "com.apple.authorizationhost"]
     public static let loginWindow: Set<String> = ["com.apple.loginwindow"]
+
+    /// An app of the user's to bring to the front (ScreenPlan.otherApp):
+    /// not 1Password, not macOS's dialogs or the login window.
+    public static func isUserApp(_ app: AppRef) -> Bool {
+        guard let bundle = app.bundle else { return false }
+        return bundle != OnePassword.bundle && !securityAgent.contains(bundle) && !loginWindow.contains(bundle)
+    }
 }

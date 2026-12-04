@@ -85,6 +85,9 @@ public final class Daemon {
     var clients: [ObjectIdentifier: Client] = [:]
     var agent: Client?
     var facts: AgentFacts?
+    /// The last app other than 1Password the agent saw in front, in this
+    /// agent's session (ScreenPlan.otherApp).
+    var lastOtherApp: AppRef?
     var refreshSeq = 0
     var refreshWaiters: [Int: () -> Void] = [:]
     var pending: [String: PendingAsk] = [:]

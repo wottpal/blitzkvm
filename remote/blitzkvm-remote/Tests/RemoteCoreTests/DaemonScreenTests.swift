@@ -234,4 +234,42 @@ final class DaemonScreenTests: DaemonCase {
         XCTAssertEqual(done.ok, false)
         XCTAssertEqual(broker.messages("step").compactMap { $0.step?.erase }, [1])
     }
+
+    /// 1Password is locked and in front, its main window's password field
+    /// has the keyboard: the daemon remembers the app that was in front
+    /// before, brings it back so 1Password lets go, and only then clicks the
+    /// prompt and types.
+    func testLockedPromptWhile1PasswordHoldsTheKeyboard() throws {
+        let agent = try TestAgent(socket: paths.socket)
+        defer { agent.close() }
+        let onePassword = AppRef(pid: 7000, bundle: OnePassword.bundle, name: "1Password")
+        agent.facts = AgentFacts(frontmost: terminal, windows: [], display: display, keyMap: Self.typingMap)
+        XCTAssertTrue(eventually { self.daemon.queue.sync { self.daemon.lastOtherApp == self.terminal } })
+        var locked = prompt
+        locked.h = OnePassword.lockedSize.h
+        setConsole(ConsoleState(uid: getuid(), secureInputPID: 7000))
+        agent.facts = AgentFacts(frontmost: onePassword, windows: [locked], display: display, keyMap: Self.typingMap)
+        let req = try XCTUnwrap(broker.waitRequest(kind: Kind.onePassword))
+        XCTAssertEqual(req.ask.secret, SecretKind.onePassword)
+        XCTAssertTrue(daemon.queue.sync { daemon.lastOtherApp == terminal }, "1Password in front isn't the other app")
+        broker.onStep = { [unowned self, agent] step in
+            if step.click != nil {
+                agent.facts.frontmost = onePassword
+                setConsole(ConsoleState(uid: getuid(), secureInputPID: 7000))
+            }
+            if step.keys?.first == [0x28, 0] {
+                agent.facts.windows = []
+                setConsole(ConsoleState(uid: getuid()))
+            }
+        }
+        try approve(req, secret: "ab")
+        XCTAssertTrue(eventually { agent.activated.first == self.terminal }, "the app before comes to the front")
+        XCTAssertTrue(broker.messages("step").isEmpty, "nothing is clicked while 1Password holds the keyboard")
+        agent.facts.frontmost = terminal // it came, and 1Password lets go
+        setConsole(ConsoleState(uid: getuid()))
+        let done = try waitDone(req)
+        XCTAssertEqual(done.ok, true, done.note ?? "")
+        XCTAssertEqual(done.note, "unlocked 1Password and authorized")
+        waitLog("1Password has the keyboard already: bringing Terminal to the front so it lets go")
+    }
 }

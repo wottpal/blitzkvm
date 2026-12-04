@@ -98,6 +98,11 @@ public struct ScreenPlan {
     public var hasSecret: Bool
     /// The app to bring back once 1Password took the front.
     public var previousApp: AppRef?
+    /// onepassword: an app other than 1Password the user had in front lately
+    /// (the previous app, or the last one the agent saw). With it in front
+    /// 1Password must let go of the keyboard, before its locked prompt is
+    /// clicked while it already held it.
+    public var otherApp: AppRef?
     /// The console user when it was raised: a user switch ends the plan.
     public var consoleUID: uid_t?
     /// When the approval came (ScreenIO.now): the broker takes steps for a
@@ -105,9 +110,10 @@ public struct ScreenPlan {
     public var approved: TimeInterval?
 
     public init(kind: String, window: WindowFact? = nil, display: ApprovalKit.Size? = nil, holderPID: Int32? = nil,
-                hasSecret: Bool = false, previousApp: AppRef? = nil, consoleUID: uid_t? = nil, approved: TimeInterval? = nil) {
+                hasSecret: Bool = false, previousApp: AppRef? = nil, otherApp: AppRef? = nil, consoleUID: uid_t? = nil,
+                approved: TimeInterval? = nil) {
         self.kind = kind; self.window = window; self.display = display; self.holderPID = holderPID
-        self.hasSecret = hasSecret; self.previousApp = previousApp; self.consoleUID = consoleUID
+        self.hasSecret = hasSecret; self.previousApp = previousApp; self.otherApp = otherApp; self.consoleUID = consoleUID
         self.approved = approved
     }
 }
@@ -126,6 +132,14 @@ public final class ScreenDriver {
         public var poll: TimeInterval = 0.2
         public var watch: TimeInterval = 0.02
         public var promptGone: TimeInterval = 2
+        /// How long another app may take to come to the front, and
+        /// 1Password then to let go of the keyboard, and how long it must
+        /// stay let go.
+        public var letGo: TimeInterval = 1.5
+        public var letGoSteady: TimeInterval = 0.15
+        /// How long the driver waits for nobody to type before it moves the
+        /// front away from a 1Password field that has the keyboard.
+        public var keysQuiet: TimeInterval = 4
         public var accepted: TimeInterval = 5
         public var wake: TimeInterval = 3
         public var unlocked: TimeInterval = 10
@@ -320,9 +334,19 @@ public final class ScreenDriver {
             Failure(ev.fresh ? note : "the agent went quiet; the 1Password prompt may still be there")
         }
 
+        /// 1Password was in front when another app was brought there to make
+        /// it let go of the keyboard.
+        var restoreOnePassword = false
         // 1Password gets the front with the first click: whatever happens
-        // after one, give it back.
-        defer { if clicked, let app = plan.previousApp, app.bundle != OnePassword.bundle { io.activate(app) } }
+        // after one, give it back. Before one, 1Password gets the front back
+        // if another app took it to make it let go.
+        defer {
+            if clicked, let app = plan.previousApp, app.bundle != OnePassword.bundle {
+                io.activate(app)
+            } else if !clicked, restoreOnePassword {
+                io.activate(AppRef(pid: asked.pid, bundle: OnePassword.bundle, name: "1Password"))
+            }
+        }
         var ev = lookFresh()
         guard sameUser(ev) else { throw Failure("another user has the console; nothing was clicked", again: false) }
         guard !ev.console.locked else { throw Failure("the screen locked") }
@@ -349,8 +373,68 @@ public final class ScreenDriver {
         // 1Password is locked and the prompt shows its password field, which
         // gets the keyboard only once the prompt is clicked.
         guard plan.hasSecret else { throw Failure("1Password is locked; approve again with its password attached") }
-        // The click has to be what gives 1Password the keyboard.
-        guard !heldBefore else { throw Failure("1Password had the keyboard before the click; nothing was typed") }
+        // The click has to be what gives 1Password the keyboard. Where it
+        // holds it already (its locked main window's password field has it,
+        // or its secure input is stuck), another app in front must make it
+        // let go first: a field gives secure input up when its app goes to
+        // the back, a stuck one doesn't. Once it let go, the keyboard it
+        // takes with the click is one of its password fields; while it is
+        // locked (checked before the password and before Return) each of
+        // them is an unlock field for this password: the prompt's, or its
+        // main window's.
+        func letGo(to other: AppRef) throws {
+            let name = other.name ?? other.bundle ?? "pid \(other.pid)"
+            guard alone(ev) else { throw Failure(twoPrompts) }
+            // Its field may have the keyboard because someone types into it
+            // right now (their own password, at the Mac or through the
+            // JetKVM): moving the front would take the rest of what they
+            // type to the other app. Only once nobody typed for a while.
+            ev = waitUntil(tuning.keysQuiet) { gone($0) || changed($0) || !holdsKeyboard($0) || ($0.fresh && $0.facts?.typedLately == false) }
+            guard !gone(ev) else { throw Failure("the 1Password prompt went away") }
+            guard !changed(ev) else { throw Failure("the 1Password prompt changed; nothing was clicked") }
+            guard holdsKeyboard(ev) else { return io.log("1Password let go of the keyboard by itself") }
+            guard ev.fresh, ev.facts?.typedLately == false else {
+                throw Failure("someone is typing on the computer; nothing was clicked")
+            }
+            io.log("1Password has the keyboard already: bringing \(name) to the front so it lets go")
+            restoreOnePassword = ev.facts?.frontmost?.pid == asked.pid
+            io.activate(other)
+            let since = io.now()
+            func otherInFront(_ ev: ScreenEvidence) -> Bool {
+                ev.fresh && ev.facts?.frontmost.map { $0.pid == other.pid || ($0.bundle != nil && $0.bundle == other.bundle) } == true
+            }
+            ev = waitUntil(tuning.letGo, poll: tuning.clickPoll) { gone($0) || changed($0) || otherInFront($0) }
+            guard !gone(ev) else { throw Failure("the 1Password prompt went away") }
+            guard !changed(ev) else { throw Failure("the 1Password prompt changed; nothing was clicked") }
+            guard otherInFront(ev) else { throw Failure("\(name) didn't come to the front; nothing was clicked") }
+            // Let go, and for a moment: a field that only blinked gives no
+            // word on where the keyboard is.
+            var free: TimeInterval?
+            ev = waitUntil(tuning.letGo, poll: tuning.clickPoll) { e in
+                if gone(e) || changed(e) { return true }
+                guard otherInFront(e), !holdsKeyboard(e) else {
+                    free = nil
+                    return false
+                }
+                free = free ?? io.now()
+                return io.now() - free! >= tuning.letGoSteady
+            }
+            guard !gone(ev) else { throw Failure("the 1Password prompt went away") }
+            guard !changed(ev) else { throw Failure("the 1Password prompt changed; nothing was clicked") }
+            guard let free, io.now() - free >= tuning.letGoSteady else {
+                throw Failure("1Password kept the keyboard with another app in front; nothing was typed", again: false)
+            }
+            io.log(String(format: "1Password let go of the keyboard %.1f s after %@ was asked to the front", free - since, name))
+        }
+        if heldBefore {
+            guard let other = plan.otherApp, other.bundle != OnePassword.bundle else {
+                throw Failure("1Password had the keyboard before the click; nothing was typed")
+            }
+            try letGo(to: other)
+        }
+        /// 1Password in front, as it is whenever one of its fields has the
+        /// keyboard (a stuck secure input aside).
+        func inFront(_ ev: ScreenEvidence) -> Bool { ev.facts?.frontmost?.pid == asked.pid }
         guard alone(ev) else { throw Failure(twoPrompts) }
         ev = try clickUntil(focus) { gone($0) || changed($0) || holdsKeyboard($0) }
         guard !gone(ev) else { throw Failure("the 1Password prompt went away") }
@@ -360,7 +444,7 @@ public final class ScreenDriver {
         // Only into the approved locked prompt's field, while it is the only
         // prompt up.
         func ready(_ ev: ScreenEvidence) -> Bool {
-            holdsKeyboard(ev) && !ev.console.locked && prompt(ev).map(OnePassword.isLocked) == true && alone(ev)
+            holdsKeyboard(ev) && inFront(ev) && !ev.console.locked && prompt(ev).map(OnePassword.isLocked) == true && alone(ev)
         }
         try typeSecret(ready)
         try press(Self.returnKey, agent: true, ready)

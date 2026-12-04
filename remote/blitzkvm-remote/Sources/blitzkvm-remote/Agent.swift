@@ -60,6 +60,7 @@ final class Agent {
             facts.keyMap = keyMap?.map
         }
         facts.capsLock = CGEventSource.flagsState(.hidSystemState).contains(.maskAlphaShift)
+        facts.typedLately = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown) < AgentFacts.typingWindow
         return facts
     }
 
@@ -103,11 +104,13 @@ final class Agent {
 
     /// Brings an app to the front the way the Dock does (an open with
     /// `activates`), which macOS honors where a plain activate may be refused.
+    /// Only an app that runs: one that quit meanwhile isn't started again.
     private func activate(_ app: AppRef) {
-        let running = NSRunningApplication(processIdentifier: app.pid)
-        let url = running?.bundleIdentifier == app.bundle ? running?.bundleURL
-            : app.bundle.flatMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
-        guard let url else { return core.log("can't find \(app.bundle ?? "pid \(app.pid)") to bring back") }
+        let running = NSRunningApplication(processIdentifier: app.pid).flatMap { $0.bundleIdentifier == app.bundle ? $0 : nil }
+            ?? app.bundle.flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0).first }
+        guard let url = running?.bundleURL else {
+            return core.log("\(app.bundle ?? "pid \(app.pid)") isn't running: not bringing it to the front")
+        }
         let config = NSWorkspace.OpenConfiguration()
         config.activates = true
         NSWorkspace.shared.openApplication(at: url, configuration: config) { [weak self] _, error in
