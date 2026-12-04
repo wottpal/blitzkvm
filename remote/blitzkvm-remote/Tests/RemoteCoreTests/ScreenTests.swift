@@ -75,11 +75,19 @@ final class FakeScreen: ScreenIO {
     private var waits: [Int: Int] = [:]
 
     var stale = false
-    func evidence() -> ScreenEvidence {
-        ScreenEvidence(console: console, holder: console.secureInputPID.flatMap { identities[$0] }, facts: facts, fresh: !stale)
+    /// The script's clock: only pauses and waits move it.
+    private(set) var clock: TimeInterval = 0
+    private(set) var logged: [String] = []
+
+    func evidence(refresh: Bool) -> ScreenEvidence {
+        let owners = Set(facts?.windows.map(\.pid).filter { identities[$0] == .onePassword } ?? [])
+        return ScreenEvidence(console: console, holder: console.secureInputPID.flatMap { identities[$0] }, facts: facts,
+                              fresh: refresh && !stale, onePassword: owners)
     }
 
     func liveConsole() -> ConsoleState { console }
+    func now() -> TimeInterval { clock }
+    func log(_ line: String) { logged.append(line) }
 
     func start(_ step: Step) -> Int {
         steps.append(step)
@@ -103,13 +111,16 @@ final class FakeScreen: ScreenIO {
             let n = waits[ticket, default: 0]
             waits[ticket] = n + 1
             duringSecret(n)
-            if n < secretWaits { return nil }
+            if n < secretWaits {
+                clock += timeout
+                return nil
+            }
         }
         return outcomes[ticket]
     }
 
     func activate(_ app: AppRef) { activated.append(app) }
-    func pause(_ seconds: TimeInterval) {}
+    func pause(_ seconds: TimeInterval) { clock += seconds }
 
     var kinds: [String] {
         steps.map { s in
@@ -125,12 +136,12 @@ final class FakeScreen: ScreenIO {
 final class ScreenDriverTests: XCTestCase {
     let terminal = AppRef(pid: 3000, bundle: "com.example.terminal", name: "Terminal")
 
-    func run(_ screen: FakeScreen, _ plan: ScreenPlan) -> (ok: Bool, note: String) {
+    func run(_ screen: FakeScreen, _ plan: ScreenPlan) -> ScreenDriver.Report {
         ScreenDriver(io: screen, plan: plan).run()
     }
 
     func onePasswordPlan(secret: Bool = false) -> ScreenPlan {
-        ScreenPlan(kind: Kind.onePassword, window: prompt, display: display, hasSecret: secret, previousApp: terminal)
+        ScreenPlan(kind: Kind.onePassword, window: prompt, display: display, hasSecret: secret, previousApp: terminal, consoleUID: 501)
     }
 
     func testOnePasswordClickAuthorizes() {
@@ -164,12 +175,16 @@ final class ScreenDriverTests: XCTestCase {
         XCTAssertEqual(s.activated, [terminal])
     }
 
+    /// Both places, then it stops: never a third click, which could land on
+    /// the next prompt in the approved one's place.
     func testOnePasswordGivesUpAfterBothPlaces() {
         let s = FakeScreen()
         s.onStep = { _ in .ok } // the prompt stays
         let r = run(s, onePasswordPlan())
         XCTAssertFalse(r.ok)
         XCTAssertEqual(s.kinds.count, 2, "two clicks, then it stops")
+        XCTAssertNotEqual(s.kinds[at: 1], s.kinds[at: 0])
+        XCTAssertEqual(r.note, "the 1Password prompt is still there")
         XCTAssertEqual(s.activated, [terminal])
     }
 
@@ -185,11 +200,15 @@ final class ScreenDriverTests: XCTestCase {
 
     func testOnePasswordAbortsWhenThePromptChanged() {
         for change in [
-            { (s: FakeScreen) in s.facts?.windows[0].x += 40 }, // moved
             { (s: FakeScreen) in s.facts?.windows = [] }, // gone
             { (s: FakeScreen) in s.facts?.windows[0].pid = 4000 }, // another owner
-            { (s: FakeScreen) in s.facts?.display = .init(w: 1280, h: 720) }, // the display changed
+            { (s: FakeScreen) in s.identities[7000] = .other }, // its owner isn't 1Password any more
+            { (s: FakeScreen) in s.facts?.windows[0].w = 680 }, // no prompt's shape
+            { (s: FakeScreen) in s.facts?.windows[0].alpha = 0 }, // nobody sees it
+            { (s: FakeScreen) in s.facts?.windows[0].x = 1300 }, // partly off the main display
+            { (s: FakeScreen) in s.facts?.display = nil },
             { (s: FakeScreen) in s.console.locked = true },
+            { (s: FakeScreen) in s.console.uid = 502 }, // another user's console
         ] {
             let s = FakeScreen()
             change(s)
@@ -200,34 +219,28 @@ final class ScreenDriverTests: XCTestCase {
         }
     }
 
-    func testOnePasswordLockedTypesThePassword() {
-        let s = FakeScreen()
-        s.onStep = { step in
-            if step.click != nil { s.console.secureInputPID = 7000 } // 1Password's password field
-            if step.keys == [[0x28, 0]] { s.console.secureInputPID = nil; s.facts?.windows = [] }
-            return .ok
+    /// Finding 1: 1Password takes the keyboard after a click on the
+    /// unlocked prompt. That isn't the prompt's field (the unlocked prompt
+    /// has none): nothing is typed, with or without a password, and the
+    /// prompt isn't asked for again.
+    func testUnlockedPromptNeverTypesWhenOnePasswordTakesTheKeyboard() {
+        for secret in [true, false] {
+            let s = FakeScreen()
+            s.onStep = { step in
+                if step.click != nil { s.console.secureInputPID = 7000 } // some 1Password field
+                return .ok
+            }
+            let r = run(s, onePasswordPlan(secret: secret))
+            XCTAssertFalse(r.ok)
+            XCTAssertEqual(r.note, "1Password took the keyboard, but its prompt isn't the locked one; nothing was typed")
+            XCTAssertFalse(r.again)
+            XCTAssertEqual(s.kinds.count, 1, "the click only")
+            XCTAssertEqual(s.activated, [terminal])
         }
-        let r = run(s, onePasswordPlan(secret: true))
-        XCTAssertTrue(r.ok, r.note)
-        XCTAssertEqual(Array(s.kinds.dropFirst()), ["secret", "keys [[40, 0]]"])
-        XCTAssertEqual(s.steps[1].secret?.map, ["a": [[4, 0]]], "typed with the agent's key map")
-        XCTAssertEqual(s.activated, [terminal])
-    }
-
-    func testOnePasswordLockedWithoutASecret() {
-        let s = FakeScreen()
-        s.onStep = { step in
-            if step.click != nil { s.console.secureInputPID = 7000 }
-            return .ok
-        }
-        let r = run(s, onePasswordPlan())
-        XCTAssertFalse(r.ok)
-        XCTAssertEqual(s.kinds.count, 1, "the click only")
-        XCTAssertEqual(s.activated, [terminal])
     }
 
     func lockedPlan(secret: Bool = true) -> ScreenPlan {
-        ScreenPlan(kind: Kind.onePassword, window: lockedPrompt, display: display, hasSecret: secret, previousApp: terminal)
+        ScreenPlan(kind: Kind.onePassword, window: lockedPrompt, display: display, hasSecret: secret, previousApp: terminal, consoleUID: 501)
     }
 
     func lockedScreen() -> FakeScreen {
@@ -267,7 +280,7 @@ final class ScreenDriverTests: XCTestCase {
         let r = run(s, lockedPlan())
         XCTAssertTrue(r.ok, r.note)
         XCTAssertEqual(Array(s.kinds.dropFirst(2)), ["secret", "keys [[40, 0]]"])
-        XCTAssertEqual(s.kinds[1], String(format: "click %.3f,%.3f", (552 + 200) / 1504.0, (273 + 402 - 100) / 948.0))
+        XCTAssertEqual(s.kinds[at: 1], String(format: "click %.3f,%.3f", (552 + 200) / 1504.0, (273 + 402 - 100) / 948.0))
     }
 
     /// The front app keeps secure input (or nobody has it): nothing is typed,
@@ -305,13 +318,13 @@ final class ScreenDriverTests: XCTestCase {
     /// is aborted at once, and nothing is erased, since Backspaces would go
     /// to the app that has the keyboard now.
     func testAbortWhenTheFieldLosesTheKeyboard() {
-        let s = FakeScreen()
+        let s = lockedScreen()
         s.onStep = { step in
             if step.click != nil { s.console.secureInputPID = 7000 }
             return .ok
         }
         s.duringSecret = { n in if n == 1 { s.console.secureInputPID = 4000 } }
-        let r = run(s, onePasswordPlan(secret: true))
+        let r = run(s, lockedPlan())
         XCTAssertFalse(r.ok)
         XCTAssertEqual(s.aborts, 1)
         XCTAssertEqual(Array(s.kinds.dropFirst()), ["secret"], "no erase into another app")
@@ -322,56 +335,112 @@ final class ScreenDriverTests: XCTestCase {
     /// The lock state changes while typing: abort. Once the field has the
     /// keyboard again, the characters the broker typed are erased, exactly
     /// as many as it reports.
-    func testAbortThenEraseWhatWasTyped() {
+    let dialog = WindowFact(number: 900, pid: 6100, owner: "SecurityAgent", layer: 1000, x: 500, y: 300, w: 420, h: 260)
+
+    /// A password dialog with the keyboard, and the plan bound to it.
+    func dialogScreen() -> FakeScreen {
         let s = FakeScreen()
         s.console.secureInputPID = 6100
+        s.facts?.windows = [dialog]
+        return s
+    }
+
+    func dialogPlan() -> ScreenPlan {
+        ScreenPlan(kind: Kind.securityAgent, window: dialog, holderPID: 6100, hasSecret: true, consoleUID: 501)
+    }
+
+    func testAbortThenEraseWhatWasTyped() {
+        let s = dialogScreen()
         s.duringSecret = { n in if n == 2 { s.console.secureInputPID = nil } }
         s.onAbort = { s.console.secureInputPID = 6100 }
         s.abortTyped = 5
-        let r = run(s, ScreenPlan(kind: Kind.securityAgent, holderPID: 6100, hasSecret: true))
+        let r = run(s, dialogPlan())
         XCTAssertFalse(r.ok)
         XCTAssertEqual(s.aborts, 1)
         XCTAssertEqual(s.kinds, ["secret", "erase 5"])
-        XCTAssertTrue(r.note.contains("erased the 5 characters typed"), r.note)
+        // Finding 8: how many is never said: it is the password's length.
+        XCTAssertTrue(r.note.hasSuffix("; erased what was typed"), r.note)
+        XCTAssertNil(r.note.range(of: "[0-9]", options: .regularExpression), r.note)
+        XCTAssertFalse(s.logged.contains { $0.range(of: "[0-9]+ characters", options: .regularExpression) != nil }, "\(s.logged)")
     }
 
     /// A device error part-way: the field still has the keyboard, so what
     /// was typed goes.
     func testFailedSecretErasesWhatWasTyped() {
-        let s = FakeScreen()
-        s.console.secureInputPID = 6100
+        let s = dialogScreen()
         s.onStep = { $0.secret != nil ? .failed("the keyboard went away", typed: 4) : .ok }
-        let r = run(s, ScreenPlan(kind: Kind.securityAgent, holderPID: 6100, hasSecret: true))
+        let r = run(s, dialogPlan())
         XCTAssertFalse(r.ok)
         XCTAssertEqual(s.aborts, 0)
         XCTAssertEqual(s.kinds, ["secret", "erase 4"])
     }
 
     func testRefusedSecretErasesNothing() {
-        let s = FakeScreen()
-        s.console.secureInputPID = 6100
+        let s = dialogScreen()
         s.onStep = { $0.secret != nil ? .failed("a character the map lacks", typed: 0) : .ok }
-        let r = run(s, ScreenPlan(kind: Kind.securityAgent, holderPID: 6100, hasSecret: true))
+        let r = run(s, dialogPlan())
         XCTAssertFalse(r.ok)
         XCTAssertEqual(s.kinds, ["secret"])
     }
 
+    /// Finding 8: the broker's reason for a secret step that stopped names
+    /// how far it got of how many: neither number reaches the note.
+    func testTheBrokersCountsStayOutOfTheNote() {
+        let s = dialogScreen()
+        s.onStep = { $0.secret != nil ? .failed("stopped after 3 of 14 characters", typed: 0) : .ok }
+        let r = run(s, dialogPlan())
+        XCTAssertEqual(r.note, "the JetKVM couldn't type the password: stopped after # of # characters")
+        XCTAssertFalse(s.logged.contains { $0.contains("14") }, "\(s.logged)")
+    }
+
     func testSecurityAgent() {
-        let s = FakeScreen()
-        s.console.secureInputPID = 6100
+        let s = dialogScreen()
+        s.onStep = { step in
+            if step.keys == [[0x28, 0]] { s.console.secureInputPID = nil; s.facts?.windows = [] }
+            return .ok
+        }
+        let r = run(s, dialogPlan())
+        XCTAssertTrue(r.ok, r.note)
+        XCTAssertEqual(s.kinds, ["secret", "keys [[40, 0]]"])
+    }
+
+    /// Finding 11: the dialog lets go of the keyboard after Return but stays
+    /// (a wrong password): no success. Without the agent's word after it,
+    /// none either.
+    func testSecurityAgentSuccessNeedsTheDialogGone() {
+        let s = dialogScreen()
         s.onStep = { step in
             if step.keys == [[0x28, 0]] { s.console.secureInputPID = nil }
             return .ok
         }
-        let r = run(s, ScreenPlan(kind: Kind.securityAgent, holderPID: 6100, hasSecret: true))
-        XCTAssertTrue(r.ok, r.note)
-        XCTAssertEqual(s.kinds, ["secret", "keys [[40, 0]]"])
+        var r = run(s, dialogPlan())
+        XCTAssertFalse(r.ok)
+        XCTAssertEqual(r.note, "the dialog is still there; was the password right?")
+
+        let quiet = dialogScreen()
+        quiet.onStep = { step in
+            if step.keys == [[0x28, 0]] { quiet.console.secureInputPID = nil; quiet.facts?.windows = []; quiet.stale = true }
+            return .ok
+        }
+        r = run(quiet, dialogPlan())
+        XCTAssertFalse(r.ok)
+        XCTAssertEqual(r.note, "the agent didn't answer; can't tell whether the dialog took the password")
+    }
+
+    /// Finding 4: a plan never bound to the dialog's window types nothing,
+    /// even with one dialog up.
+    func testUnboundDialogPlanTypesNothing() {
+        let s = dialogScreen()
+        let r = run(s, ScreenPlan(kind: Kind.securityAgent, holderPID: 6100, hasSecret: true, consoleUID: 501))
+        XCTAssertFalse(r.ok)
+        XCTAssertEqual(r.note, "the agent never showed the password dialog's window; nothing was typed")
+        XCTAssertTrue(s.steps.isEmpty)
     }
 
     /// A second dialog of the same SecurityAgent (or the approved one gone
     /// and another in its place), or another user's console: nothing typed.
     func testSecurityAgentTypesOnlyIntoTheApprovedDialog() {
-        let dialog = WindowFact(number: 900, pid: 6100, owner: "SecurityAgent", layer: 1000, x: 500, y: 300, w: 420, h: 260)
+        let dialog = self.dialog
         for change in [
             { (s: FakeScreen) in s.facts?.windows = [dialog, WindowFact(number: 901, pid: 6100, owner: "SecurityAgent", layer: 1000,
                                                                        x: 0, y: 0, w: 420, h: 260)] },
@@ -390,24 +459,22 @@ final class ScreenDriverTests: XCTestCase {
     }
 
     func testSecurityAgentRefusesAnImpostor() {
-        let s = FakeScreen()
-        s.console.secureInputPID = 6100
+        let s = dialogScreen()
         s.identities[6100] = .other // the pid now belongs to another app
-        let r = run(s, ScreenPlan(kind: Kind.securityAgent, holderPID: 6100, hasSecret: true))
+        let r = run(s, dialogPlan())
         XCTAssertFalse(r.ok)
         XCTAssertTrue(s.steps.isEmpty)
     }
 
     func testCapsLockIsTurnedOffFirst() {
-        let s = FakeScreen()
-        s.console.secureInputPID = 6100
+        let s = dialogScreen()
         s.facts?.capsLock = true
         s.onStep = { step in
             if step.keys == [[0x39, 0]] { s.facts?.capsLock = false }
-            if step.keys == [[0x28, 0]] { s.console.secureInputPID = nil }
+            if step.keys == [[0x28, 0]] { s.console.secureInputPID = nil; s.facts?.windows = [] }
             return .ok
         }
-        let r = run(s, ScreenPlan(kind: Kind.securityAgent, holderPID: 6100, hasSecret: true))
+        let r = run(s, dialogPlan())
         XCTAssertTrue(r.ok, r.note)
         XCTAssertEqual(s.kinds, ["keys [[57, 0]]", "secret", "keys [[40, 0]]"])
     }

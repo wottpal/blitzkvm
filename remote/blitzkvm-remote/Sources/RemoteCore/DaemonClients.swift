@@ -80,7 +80,17 @@ extension Daemon {
                     f?.keyMap = nil
                 }
                 facts = f
+                factsCount += 1
                 if let seq = m.seq, let waiter = refreshWaiters.removeValue(forKey: seq) { waiter() }
+                // A prompt that just came up is asked for now, not with
+                // the next poll.
+                raise()
+            case "log":
+                // The agent's own log file, next to this daemon's: the agent
+                // runs as the user and can't write there.
+                guard let text = m.text else { break }
+                if agentLog == nil { agentLog = LogFile(url: config.paths.agentLog) }
+                agentLog?.write("[\(c.peer.pid)] " + Display.safe(text, maxBytes: 1024), now: config.uptime())
             default: break
             }
             return
@@ -193,11 +203,12 @@ extension Daemon {
             Log.info("WARNING: --insecure-agent: took an agent (pid \(c.peer.pid)) without checking its signature")
         } else if let requirement = config.agentRequirement {
             guard let token = c.peer.auditToken, CodeSigning.satisfies(auditToken: token, requirement: requirement) else {
-                Log.info("refused an agent (pid \(c.peer.pid)): its signature isn't the remote's")
+                // The agent tries again every 2 s: once a minute is enough.
+                sayOnce("agent signature", "refused an agent (pid \(c.peer.pid)): its signature isn't the remote's")
                 return c.conn.close()
             }
         } else {
-            Log.info("refused an agent (pid \(c.peer.pid)): this daemon has no Developer ID to check it against, so screen asks are unavailable")
+            sayOnce("agent unchecked", "refused an agent (pid \(c.peer.pid)): this daemon has no Developer ID to check it against, so screen asks are unavailable")
             return c.conn.close()
         }
         // The console user's agent only; at the login window, nobody's.
@@ -216,12 +227,19 @@ extension Daemon {
     }
 
     /// Asks the agent for its facts now; `done` runs on `queue` once they
-    /// came or there is no agent.
-    func refreshFacts(_ done: @escaping () -> Void) {
-        guard let agent else { return done() }
+    /// came or there is no agent. Returns the waiter's number while it
+    /// waits: who stops waiting takes it out of `refreshWaiters`.
+    @discardableResult
+    func refreshFacts(_ done: @escaping () -> Void) -> Int? {
+        guard let agent else { done(); return nil }
         refreshSeq += 1
         let seq = refreshSeq
         refreshWaiters[seq] = done
-        if !agent.conn.send(LocalMessage(op: "refresh", seq: seq)) { refreshWaiters[seq] = nil; done() }
+        guard agent.conn.send(LocalMessage(op: "refresh", seq: seq)) else {
+            refreshWaiters[seq] = nil
+            done()
+            return nil
+        }
+        return seq
     }
 }

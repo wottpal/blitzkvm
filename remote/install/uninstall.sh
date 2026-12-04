@@ -49,6 +49,7 @@ rm -f "$AGENT_PLIST" "$DAEMON_PLIST" /var/run/blitzkvm-remote.sock
 # The binary, the target key, the roster, link.json and the flag.
 rm -rf "/Library/Application Support/BlitzKVM/Remote"
 rmdir "$SUPPORT" 2>/dev/null || true
-rm -f "$LOGS/remote.log"
+# The daemon's log, and the agent's, which the daemon writes next to it.
+rm -f "$LOGS/remote.log" "$LOGS/remote-agent.log"
 rmdir "$LOGS" 2>/dev/null || true
 echo "uninstall: done"

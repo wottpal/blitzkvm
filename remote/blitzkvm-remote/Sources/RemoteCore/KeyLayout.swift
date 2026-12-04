@@ -2,9 +2,9 @@ import ApprovalKit
 import Carbon
 import Foundation
 
-/// The key map a secret is typed with: for every printable ASCII character,
-/// the strokes the JetKVM's keyboard needs on this Mac's active input
-/// source. Computed in the user's session (the agent), where the input
+/// The key map a secret is typed with: for every character the active
+/// input source's keys type (printable ASCII and what the layout has
+/// beyond it), the strokes the JetKVM's keyboard needs on this Mac. Computed in the user's session (the agent), where the input
 /// source lives, from the layout's own data (UCKeyTranslate): no
 /// permission, no prompt.
 public enum KeyLayout {
@@ -59,6 +59,26 @@ public enum KeyLayout {
         return usage[keyCode]
     }
 
+    /// A character a password may have and a key may type: printable ASCII,
+    /// and what a layout's keys type beyond it (ü, ß, €, §). No control
+    /// characters, no private-use ones (macOS's function keys), no
+    /// combining marks.
+    public static func isTypable(_ c: Unicode.Scalar) -> Bool {
+        switch c.value {
+        case 0x20...0x7E: return true
+        case 0xA1...0xFFFF:
+            guard !(0xD800...0xDFFF).contains(c.value), !(0xE000...0xF8FF).contains(c.value) else { return false }
+            switch c.properties.generalCategory {
+            case .control, .format, .privateUse, .surrogate, .unassigned, .nonspacingMark, .spacingMark, .enclosingMark,
+                 .lineSeparator, .paragraphSeparator, .spaceSeparator:
+                return false
+            default:
+                return true
+            }
+        default: return false
+        }
+    }
+
     /// UCKeyTranslate's modifier states (EventModifiers >> 8), plainest
     /// first, with the stroke's modifier byte.
     static let modifiers: [(state: UInt32, hid: UInt8)] = [(0, 0), (0x02, shift), (0x08, option), (0x0A, shift | option)]
@@ -81,9 +101,7 @@ public enum KeyLayout {
                 return String(utf16CodeUnits: chars, count: length)
             }
             func printable(_ s: String?) -> String? {
-                guard let s, s.unicodeScalars.count == 1, let v = s.unicodeScalars.first?.value, (0x20...0x7E).contains(v) else {
-                    return nil
-                }
+                guard let s, s.unicodeScalars.count == 1, let c = s.unicodeScalars.first, isTypable(c) else { return nil }
                 return s
             }
             // Keys that type the character themselves.

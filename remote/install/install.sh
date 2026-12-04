@@ -150,12 +150,27 @@ if [ "$pam" -eq 1 ]; then
 fi
 
 rootdir "$LOGS"
-# The daemon's log names who asked for what: root's alone.
-touch "$LOGS/remote.log" && chmod 0600 "$LOGS/remote.log"
+# The daemon's log names who asked for what: root's alone. So is the
+# agent's, which the daemon writes (the agent runs as the user).
+touch "$LOGS/remote.log" "$LOGS/remote-agent.log" && chmod 0600 "$LOGS/remote.log" "$LOGS/remote-agent.log"
 put "$stage/$DAEMON_LABEL.plist" "$DAEMON_PLIST" 0644
 put "$stage/$AGENT_LABEL.plist" "$AGENT_PLIST" 0644
+# bootout returns before launchd has let go of the service, and a bootstrap
+# right after it fails ("Bootstrap failed: 5: Input/output error"): an update
+# then left the Mac without its daemon and in maintenance. Wait for the old
+# one to go, and try the new one a few times.
 launchctl bootout "system/$DAEMON_LABEL" 2>/dev/null || true
-launchctl bootstrap system "$DAEMON_PLIST"
+n=0
+while launchctl print "system/$DAEMON_LABEL" >/dev/null 2>&1 && [ "$n" -lt 20 ]; do
+	sleep 0.5
+	n=$((n + 1))
+done
+n=0
+until err=$(launchctl bootstrap system "$DAEMON_PLIST" 2>&1); do
+	n=$((n + 1))
+	[ "$n" -lt 5 ] || die "launchd didn't start the daemon: $err"
+	sleep 1
+done
 uid=$(stat -f %u /dev/console)
 if [ "$uid" -ne 0 ]; then
 	# Root outside the user's login session (sudo over SSH, the daemon's
@@ -169,4 +184,7 @@ if [ "$uid" -ne 0 ]; then
 fi
 
 rm -f "$STATE/maintenance"
+# An earlier failure's status would still say "failed" after an install over
+# the password path (the daemon's maintain job writes its own after this).
+rm -f "$STATE/maintain.status"
 echo "install: done"

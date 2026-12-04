@@ -14,6 +14,8 @@ public struct LinkMessage: Codable {
     public var decision: Envelope?
     public var id: String?
     public var reason: String?
+    /// rejected: what kind of reason (RejectCode); older brokers send none.
+    public var code: String?
     public var seq: Int?
     public var step: Step?
     public var ok: Bool?
@@ -27,11 +29,23 @@ public struct LinkMessage: Codable {
     public init(op: String, broker: String? = nil, nonce: B64Data? = nil, auth: Envelope? = nil, roster: Envelope? = nil,
                 ask: Envelope? = nil, request: Envelope? = nil, decision: Envelope? = nil, id: String? = nil,
                 reason: String? = nil, seq: Int? = nil, step: Step? = nil, ok: Bool? = nil, error: String? = nil,
-                note: String? = nil, typed: Int? = nil, unlock: Envelope? = nil) {
+                note: String? = nil, typed: Int? = nil, unlock: Envelope? = nil, code: String? = nil) {
         self.op = op; self.broker = broker; self.nonce = nonce; self.auth = auth; self.roster = roster; self.ask = ask
         self.request = request; self.decision = decision; self.id = id; self.reason = reason; self.seq = seq
         self.step = step; self.ok = ok; self.error = error; self.note = note; self.typed = typed
-        self.unlock = unlock
+        self.unlock = unlock; self.code = code
+    }
+}
+
+/// Why the broker rejected an ask (PROTOCOL.md, "rejected").
+public enum RejectCode {
+    /// The same ask may pass later: the JetKVM's clock isn't set yet
+    /// (`clock`), it has too many requests (`busy`), the ask got old on its
+    /// way (`expired`), something broke inside (`internal`). A broker from
+    /// before codes sends none: its reasons were mostly these.
+    public static func mayPassLater(_ code: String?) -> Bool {
+        guard let code else { return true }
+        return ["clock", "busy", "expired", "internal"].contains(code)
     }
 }
 

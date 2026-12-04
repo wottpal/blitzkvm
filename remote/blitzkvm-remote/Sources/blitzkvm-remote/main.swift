@@ -131,6 +131,11 @@ func runConfirm(_ o: Options) -> Never {
         FileHandle.standardError.write(Data((Display.safe($0, maxBytes: 1024) + "\n").utf8))
     }
     if let text, !text.isEmpty { FileHandle.standardError.write(Data((Display.safe(text, maxBytes: 1024) + "\n").utf8)) }
+    // The maintenance flag doesn't stop confirm (only sudo's PAM client
+    // reads it), but the install that left it may have left no daemon.
+    if outcome == .unavailable, let since = TargetStore(paths: o.paths).failedMaintenance() {
+        FileHandle.standardError.write(Data((Maintenance.offNote(since: since) + "\n").utf8))
+    }
     exit(outcome.confirmExit)
 }
 
@@ -154,9 +159,12 @@ func runMaintain(_ o: Options) -> Never {
 /// user's terminal line by line; exit 0 only on a verified approval.
 func runPam(_ o: Options) -> Never {
     let paths = o.paths
-    if TargetStore(paths: paths).inMaintenance { exit(3) }
-    guard let pidString = o.values["--pid"], let pid = Int32(pidString) else { fail(usage) }
     setvbuf(stdout, nil, _IOLBF, 0)
+    if let step = Maintenance.pamPreflight(paths) {
+        if let line = step.line { print(line) }
+        exit(step.exit)
+    }
+    guard let pidString = o.values["--pid"], let pid = Int32(pidString) else { fail(usage) }
     let message = LocalMessage(op: "pam", user: o.values["--user"], service: o.values["--service"], tty: o.values["--tty"], pid: pid)
     let (outcome, text) = RequesterClient.request(socket: paths.socket, message, timeout: TimeInterval(Daemon.askLifetime) + 5,
                                                   requireRoot: !o.userMode) {

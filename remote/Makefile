@@ -2,11 +2,13 @@
 #
 #   make -C remote          builds and signs build/ (the files install.sh takes)
 #   make -C remote test     Swift tests, the PAM harness, the install scripts' lint
+#   make -C remote test-matrix   the screen scenarios again, with the sweep of
+#                                20 000 random prompt places and sizes
 #
 # Signing: the first "Developer ID Application" identity in the login
-# keychain, ad hoc ("-") without one (the daemon then skips the agent's
-# signature check and says so). The identifier is what the daemon requires
-# of the agent.
+# keychain, ad hoc ("-") without one (the daemon then trusts no agent, so
+# screen asks are unavailable, and says so; --insecure-agent is for tests).
+# The identifier is what the daemon requires of the agent.
 
 DEVELOPER_DIR ?= $(shell test -d /Applications/Xcode.app && echo /Applications/Xcode.app/Contents/Developer || xcode-select -p)
 export DEVELOPER_DIR
@@ -16,7 +18,7 @@ SIGN_FLAGS ?= $(if $(filter -,$(SIGN_IDENTITY)),,--options runtime --timestamp)
 PACKAGE = blitzkvm-remote
 BUILD = build
 
-.PHONY: all test lint clean
+.PHONY: all test test-matrix lint clean
 
 all:
 	swift build --package-path $(PACKAGE) -c release --arch arm64
@@ -32,6 +34,11 @@ all:
 test: lint
 	swift test --package-path $(PACKAGE)
 	$(MAKE) -C pam test
+
+# The screen scenarios (README.md, "The scenario matrix") with the part that
+# `make test` skips for its time.
+test-matrix:
+	BLITZKVM_APPROVALS_MATRIX=1 swift test --package-path $(PACKAGE) --filter 'ScreenMatrixTests|DaemonMatrixTests|AgentTests'
 
 lint:
 	sh -n install/install.sh

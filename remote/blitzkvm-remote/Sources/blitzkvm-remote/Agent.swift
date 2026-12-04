@@ -12,69 +12,34 @@ import RemoteCore
 /// It never posts events, reads the screen, or scripts other apps: the
 /// JetKVM's keyboard and pointer are the only input. With the user's switch
 /// on, it also keeps 1Password running.
+///
+/// The loop itself is RemoteCore's AgentCore; here are its eyes and hands.
 final class Agent {
-    let socket: String
-    let checkServerIsRoot: Bool
-    private var conn: LineConn?
-    private var last: AgentFacts?
+    private var core: AgentCore!
+    private var keep: KeepRunning!
     private var keyMap: (id: String, keyboardType: UInt32, map: [String: [Stroke]])?
-    private var nextConnect = Date.distantPast
-    private var nextKeepCheck = Date.distantPast
-    private var lastOnePasswordStart = Date.distantPast
 
     init(socket: String, checkServerIsRoot: Bool) {
-        self.socket = socket
-        self.checkServerIsRoot = checkServerIsRoot
+        keep = KeepRunning(hooks: .init(
+            wanted: {
+                let domain = OnePassword.keepRunningDomain as CFString
+                CFPreferencesAppSynchronize(domain) // `defaults write` from the app's SSH session
+                return CFPreferencesGetAppBooleanValue(OnePassword.keepRunningKey as CFString, domain, nil)
+            },
+            running: { !NSRunningApplication.runningApplications(withBundleIdentifier: OnePassword.bundle).isEmpty },
+            locate: { NSWorkspace.shared.urlForApplication(withBundleIdentifier: OnePassword.bundle) },
+            verify: Agent.isOnePassword,
+            start: { [weak self] url in self?.startOnePassword(url) }))
+        core = AgentCore(socket: socket, checkServerIsRoot: checkServerIsRoot, hooks: .init(
+            collect: { [weak self] in self?.collect() ?? AgentFacts() },
+            activate: { [weak self] in self?.activate($0) },
+            housekeeping: { [weak self] in self?.keep.tick() }))
     }
 
     func run() -> Never {
-        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in self?.tick() }
-        RunLoop.main.add(timer, forMode: .common)
-        tick()
+        core.start()
         RunLoop.main.run()
         exit(0)
-    }
-
-    private func tick() {
-        keepOnePasswordRunning()
-        if conn == nil { connect() }
-        guard let conn else { return }
-        let facts = collect()
-        if facts != last, conn.send(LocalMessage(op: "facts", facts: facts)) { last = facts }
-    }
-
-    private func connect() {
-        guard Date() >= nextConnect else { return }
-        nextConnect = Date().addingTimeInterval(2)
-        guard let fd = try? Sockets.connectUnix(path: socket) else { return }
-        // Only the root daemon gets to tell this agent what to bring to the front.
-        if checkServerIsRoot, PeerCredentials.of(fd)?.uid != 0 {
-            Log.info("agent: the socket isn't root's")
-            close(fd)
-            return
-        }
-        let c = LineConn(fd: fd, queue: .main)
-        conn = c
-        last = nil
-        c.start(onLine: { [weak self] in self?.handle($0) }, onClose: { [weak self] in
-            self?.conn = nil
-            Log.info("agent: daemon connection closed")
-        })
-        c.send(LocalMessage(op: "agent"))
-        Log.info("agent: connected to \(socket)")
-    }
-
-    private func handle(_ data: Data) {
-        guard let m = try? JSONDecoder().decode(LocalMessage.self, from: data) else { return }
-        switch m.op {
-        case "refresh":
-            let facts = collect()
-            if conn?.send(LocalMessage(op: "facts", facts: facts, seq: m.seq)) == true { last = facts }
-        case "activate":
-            if let app = m.app { activate(app) }
-        default:
-            break
-        }
     }
 
     // MARK: Facts
@@ -98,23 +63,12 @@ final class Agent {
         return facts
     }
 
-    /// On-screen windows at the prompt layer: owner and bounds only (window
-    /// names would need Screen Recording).
+    /// On-screen windows at the prompt layer and the SecurityAgent's: owner,
+    /// bounds and opacity only (window names would need Screen Recording).
     private func promptWindows() -> [WindowFact] {
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] else { return [] }
-        return list.compactMap { w in
-            let owner = w[kCGWindowOwnerName as String] as? String
-            guard let layer = w[kCGWindowLayer as String] as? Int,
-                  layer == OnePassword.layer || owner.map(PasswordDialog.owners.contains) == true,
-                  let number = w[kCGWindowNumber as String] as? Int,
-                  let pid = w[kCGWindowOwnerPID as String] as? Int32,
-                  let boundsDict = w[kCGWindowBounds as String] as? NSDictionary,
-                  let b = CGRect(dictionaryRepresentation: boundsDict as CFDictionary) else { return nil }
-            return WindowFact(number: number, pid: pid, owner: w[kCGWindowOwnerName as String] as? String,
-                              bundle: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier, layer: layer,
-                              x: Double(b.minX), y: Double(b.minY), w: Double(b.width), h: Double(b.height))
-        }
+        return WindowList.facts(list) { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }
     }
 
     // MARK: 1Password
@@ -122,27 +76,20 @@ final class Agent {
     /// `op` run without 1Password fails without a prompt, and a 1Password
     /// that `op` started quits once its prompt is gone: with the switch on,
     /// 1Password is started again (in the background) a few seconds after it
-    /// quit, at most every 30 s. It starts locked; its prompt then asks for
-    /// the password, which an approval types.
-    private func keepOnePasswordRunning() {
-        guard Date() >= nextKeepCheck else { return }
-        nextKeepCheck = Date().addingTimeInterval(5)
-        let domain = OnePassword.keepRunningDomain as CFString
-        CFPreferencesAppSynchronize(domain) // `defaults write` from the app's SSH session
-        guard CFPreferencesGetAppBooleanValue(OnePassword.keepRunningKey as CFString, domain, nil),
-              NSRunningApplication.runningApplications(withBundleIdentifier: OnePassword.bundle).isEmpty,
-              Date().timeIntervalSince(lastOnePasswordStart) >= 30,
-              let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: OnePassword.bundle),
-              Agent.isOnePassword(url) else { return }
-        lastOnePasswordStart = Date()
+    /// quit, at most every 30 s (KeepRunning). It starts locked; its prompt
+    /// then asks for the password, which an approval types.
+    private func startOnePassword(_ url: URL) {
         let config = NSWorkspace.OpenConfiguration()
         config.activates = false
-        NSWorkspace.shared.openApplication(at: url, configuration: config) { _, error in
-            Log.info(error.map { "agent: starting 1Password failed: \($0.localizedDescription)" } ?? "agent: started 1Password")
+        NSWorkspace.shared.openApplication(at: url, configuration: config) { [weak self] _, error in
+            DispatchQueue.main.async {
+                self?.core.log(error.map { "starting 1Password failed: \($0.localizedDescription)" } ?? "started 1Password")
+            }
         }
     }
 
-    /// 1Password's app by its signature: another app can claim its bundle id.
+    /// 1Password's app by its signature: another app can claim its bundle
+    /// id. This reads the whole bundle: never on the main thread.
     static func isOnePassword(_ url: URL) -> Bool {
         var code: SecStaticCode?
         var requirement: SecRequirement?
@@ -160,11 +107,12 @@ final class Agent {
         let running = NSRunningApplication(processIdentifier: app.pid)
         let url = running?.bundleIdentifier == app.bundle ? running?.bundleURL
             : app.bundle.flatMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
-        guard let url else { return Log.info("agent: can't find \(app.bundle ?? "pid \(app.pid)") to bring back") }
+        guard let url else { return core.log("can't find \(app.bundle ?? "pid \(app.pid)") to bring back") }
         let config = NSWorkspace.OpenConfiguration()
         config.activates = true
-        NSWorkspace.shared.openApplication(at: url, configuration: config) { _, error in
-            if let error { Log.info("agent: bringing back \(url.lastPathComponent) failed: \(error.localizedDescription)") }
+        NSWorkspace.shared.openApplication(at: url, configuration: config) { [weak self] _, error in
+            guard let error else { return }
+            DispatchQueue.main.async { self?.core.log("bringing back \(url.lastPathComponent) failed: \(error.localizedDescription)") }
         }
     }
 }

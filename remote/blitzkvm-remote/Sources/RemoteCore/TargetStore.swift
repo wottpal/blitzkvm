@@ -28,6 +28,15 @@ public struct Paths: Equatable {
     /// Written only by the installer while it changes things: the PAM
     /// client then steps aside at once (sudo asks for the password).
     public var maintenance: URL { state.appendingPathComponent("maintenance") }
+    /// The last maintenance order's outcome (`running`, `done`, `failed: …`).
+    public var maintainStatus: URL { state.appendingPathComponent("maintain.status") }
+
+    public static let systemAgentLog = "/Library/Logs/BlitzKVM/remote-agent.log"
+    /// The agent's log, written by the daemon (the agent runs as the user):
+    /// next to the daemon's own, or in the state directory in --user-mode.
+    public var agentLog: URL {
+        state.path == Paths.systemState ? URL(fileURLWithPath: Paths.systemAgentLog) : state.appendingPathComponent("agent.log")
+    }
 }
 
 public enum StoreError: Error, CustomStringConvertible {
@@ -123,6 +132,25 @@ public struct TargetStore {
     }
 
     public var inMaintenance: Bool { FileManager.default.fileExists(atPath: paths.maintenance.path) }
+
+    /// No install takes this long: a maintenance flag older than this was
+    /// left by one that didn't finish.
+    public static let maintenanceTimeout: TimeInterval = 15 * 60
+
+    /// Since when the maintenance flag has kept sudo approvals off although
+    /// no install is running: the last order failed after the flag was set,
+    /// or the flag is older than any install takes. nil when there is no
+    /// flag, or an install may still be running.
+    public func failedMaintenance(now: Date = Date()) -> Date? {
+        let fm = FileManager.default
+        guard let since = (try? fm.attributesOfItem(atPath: paths.maintenance.path))?[.modificationDate] as? Date else { return nil }
+        if now.timeIntervalSince(since) > Self.maintenanceTimeout { return since }
+        // A status from before the flag is an older order's.
+        guard let status = try? String(contentsOf: paths.maintainStatus, encoding: .utf8), status.hasPrefix("failed"),
+              let written = (try? fm.attributesOfItem(atPath: paths.maintainStatus.path))?[.modificationDate] as? Date,
+              written >= since else { return nil }
+        return since
+    }
 
     func makeStateDir() throws {
         do {

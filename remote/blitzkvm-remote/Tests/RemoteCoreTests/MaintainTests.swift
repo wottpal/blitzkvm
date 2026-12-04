@@ -183,6 +183,42 @@ final class MaintainTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: jobs.path), [])
     }
 
+    /// Finding 10: while the installer's flag keeps sudo approvals off, the
+    /// PAM client steps aside at once (exit 3), and says why on the user's
+    /// terminal once no install is running: the last order failed after the
+    /// flag was set, or the flag is older than any install takes.
+    func testAFailedInstallIsSaidOnTheTerminal() throws {
+        let fm = FileManager.default
+        func setTime(_ url: URL, _ date: Date) throws { try fm.setAttributes([.modificationDate: date], ofItemAtPath: url.path) }
+        func status(_ text: String, at date: Date) throws {
+            try Data(text.utf8).write(to: paths.maintainStatus)
+            try setTime(paths.maintainStatus, date)
+        }
+        let now = Date()
+        XCTAssertNil(Maintenance.pamPreflight(paths, now: now), "no flag: approvals as ever")
+
+        let since = now.addingTimeInterval(-60)
+        try Data().write(to: paths.maintenance)
+        try setTime(paths.maintenance, since)
+        XCTAssertEqual(Maintenance.pamPreflight(paths, now: now)?.exit, 3)
+        XCTAssertNil(Maintenance.pamPreflight(paths, now: now)?.line, "an install may be running: nothing to say yet")
+        try status("running\n", at: now)
+        XCTAssertNil(Maintenance.pamPreflight(paths, now: now)?.line)
+        try status("failed: install: x\n", at: since.addingTimeInterval(-3600))
+        XCTAssertNil(Maintenance.pamPreflight(paths, now: now)?.line, "an older order's failure")
+
+        try status("failed: install: x\n", at: now)
+        let line = try XCTUnwrap(Maintenance.pamPreflight(paths, now: now)?.line)
+        XCTAssertEqual(line, Maintenance.offNote(since: since))
+        XCTAssertTrue(line.hasPrefix("BlitzKVM: approvals are off since an update failed on "), line)
+        XCTAssertTrue(line.hasSuffix("; reinstall them in BlitzKVM's Device Settings"), line)
+
+        try fm.removeItem(at: paths.maintainStatus)
+        XCTAssertNil(Maintenance.pamPreflight(paths, now: now)?.line)
+        XCTAssertNotNil(Maintenance.pamPreflight(paths, now: since.addingTimeInterval(TargetStore.maintenanceTimeout + 1))?.line,
+                        "no install takes 15 minutes")
+    }
+
     func testADaemonWithoutDeveloperIDTakesNoOrders() throws {
         team = nil
         try startDaemon()

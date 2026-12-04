@@ -21,7 +21,7 @@ final class KeyLayoutTests: XCTestCase {
         for v in 0x20...0x7E {
             XCTAssertNotNil(m[String(UnicodeScalar(UInt8(v)))], "U.S. lacks \(UnicodeScalar(UInt8(v)))")
         }
-        XCTAssertEqual(m.count, 95)
+        XCTAssertGreaterThanOrEqual(m.count, 95, "and what Option types beyond ASCII")
         XCTAssertEqual(m["a"], [[0x04, 0]])
         XCTAssertEqual(m["A"], [[0x04, shift]])
         XCTAssertEqual(m["z"], [[0x1D, 0]])
@@ -34,7 +34,8 @@ final class KeyLayoutTests: XCTestCase {
 
     func testGerman() throws {
         let m = try map("com.apple.keylayout.German", ansi)
-        XCTAssertEqual(m.count, 95, "German types all of printable ASCII: \(Set((0x20...0x7E).map { String(UnicodeScalar(UInt8($0))) }).subtracting(m.keys))")
+        let ascii = Set((0x20...0x7E).map { String(UnicodeScalar(UInt8($0))) })
+        XCTAssertTrue(ascii.isSubset(of: m.keys), "German types all of printable ASCII: \(ascii.subtracting(m.keys))")
         XCTAssertEqual(m["z"], [[0x1C, 0]], "where U.S. has Y")
         XCTAssertEqual(m["y"], [[0x1D, 0]])
         XCTAssertEqual(m["@"], [[0x0F, option]], "Option-L")

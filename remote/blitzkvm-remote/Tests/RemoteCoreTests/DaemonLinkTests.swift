@@ -66,44 +66,86 @@ final class DaemonLinkTests: XCTestCase {
         let result = try XCTUnwrap(pending.wait())
         XCTAssertEqual(result.outcome, .approved)
         XCTAssertEqual(result.text, "BlitzKVM: approved on Owner's iPhone")
+        // The daemon took the decision: it confirms the broker's `done`.
+        let done = try XCTUnwrap(broker.waitMessage("done") { $0.id == req.id })
+        XCTAssertEqual(done.ok, true)
     }
 
-    /// Bad approvals first, then a valid denial: had any of them counted,
-    /// the requester would have been approved.
+    /// A decision that doesn't check out approves nothing. The broker took
+    /// it and told the approvers, so no other follows: the ask ends, the
+    /// requester hears why (sudo then asks for the password), and the
+    /// broker hears `done` with the reason at once.
     func testDaemonChecksEveryDecision() throws {
         try startDaemon()
         waitLinked()
-        let pending = confirm("Rotate the keys?")
-        let req = try XCTUnwrap(broker.waitRequest(kind: Kind.confirm))
         func approve(_ r: VerifiedRequest, by approver: String, with signer: SoftwareSigner, at t: Int64 = now()) throws -> Envelope {
             try r.decide(DecisionValue.approve, approver: approver, signer: signer, now: t)
         }
+        var seen: Set<String> = []
+        func ask() throws -> (PendingResult, VerifiedRequest) {
+            let pending = confirm("Rotate the keys?")
+            let req = try XCTUnwrap(broker.waitRequest(kind: Kind.confirm, excluding: seen))
+            seen.insert(req.id)
+            return (pending, req)
+        }
+        func refused(_ name: String, _ decision: (VerifiedRequest) throws -> Envelope) throws {
+            let (pending, req) = try ask()
+            broker.send(LinkMessage.decision(req.id, try decision(req)))
+            let result = try XCTUnwrap(pending.wait(), name)
+            XCTAssertEqual(result.outcome, .unavailable, "\(name): never approved")
+            XCTAssertTrue(result.text?.hasPrefix("BlitzKVM: the approval didn't check out (") == true, "\(name): \(result.text ?? "")")
+            let done = try XCTUnwrap(broker.waitMessage("done") { $0.id == req.id }, name)
+            XCTAssertEqual(done.ok, false, name)
+            XCTAssertTrue(done.note?.hasPrefix("decision refused: ") == true, "\(name): \(done.note ?? "")")
+        }
 
-        // Signed by a key that isn't the approver's.
-        broker.send(LinkMessage.decision(req.id, try approve(req, by: world.a.id, with: SoftwareSigner())))
-        // An approval signed with the transport key (presence only).
-        broker.send(LinkMessage.decision(req.id, try approve(req, by: world.a.id, with: world.a.transport)))
+        try refused("signed by a key that isn't the approver's") { try approve($0, by: world.a.id, with: SoftwareSigner()) }
+        try refused("an approval signed with the transport key (presence only)") { try approve($0, by: world.a.id, with: world.a.transport) }
         // A decision for another request, sent under this one's id.
         let otherAsk = Ask(target: target.id, kind: Kind.confirm, title: "Something else", issued: now())
         let otherAskEnv = try Envelope.sign(otherAsk, type: "ask", with: target)
         let otherReq = try Envelope.sign(TestRequest(ask: otherAskEnv, seal: B64Data(world.brokerSeal.publicKey), issued: now(),
                                                      expires: otherAsk.expires), type: "request", with: world.broker)
         let other = try VerifiedRequest(otherReq, roster: try world.roster(seq: 1).peek(Roster.self), now: now())
-        broker.send(LinkMessage.decision(req.id, try approve(other, by: world.a.id, with: world.a.presence)))
-        // A stale one.
-        broker.send(LinkMessage.decision(req.id, try approve(req, by: world.a.id, with: world.a.presence, at: now() - 200)))
+        try refused("a decision for another request") { _ in try approve(other, by: world.a.id, with: world.a.presence) }
+        try refused("a stale one") { try approve($0, by: world.a.id, with: world.a.presence, at: now() - 200) }
         // An approver a newer roster removed.
         broker.send(LinkMessage(op: "roster", roster: world.roster(seq: 2, approvers: [world.a])))
-        broker.send(LinkMessage.decision(req.id, try approve(req, by: world.b.id, with: world.b.presence)))
+        try refused("an approver a newer roster removed") { try approve($0, by: world.b.id, with: world.b.presence) }
         // A roster not signed by an owner changes nothing.
         broker.send(LinkMessage(op: "roster", roster: world.roster(seq: 3, signer: world.b.presence)))
 
+        // A decision that checks out counts as ever, and one that came
+        // after it is ignored.
+        let (pending, req) = try ask()
         let deny = try req.decide(DecisionValue.deny, approver: world.a.id, signer: world.a.transport, now: now())
         broker.send(LinkMessage.decision(req.id, deny))
-        let result = try XCTUnwrap(pending.wait())
-        XCTAssertEqual(result.outcome, .denied)
+        broker.send(LinkMessage.decision(req.id, try approve(req, by: world.a.id, with: world.a.presence)))
+        XCTAssertEqual(try XCTUnwrap(pending.wait()).outcome, .denied)
         XCTAssertEqual(daemon.queue.sync { daemon.roster?.roster.seq }, 2)
         XCTAssertEqual(TargetStore(paths: paths).loadRoster()?.roster.seq, 2, "the newer roster was saved")
+        XCTAssertFalse(broker.messages("done").contains { $0.id == req.id }, "a denial needs no word from the daemon")
+    }
+
+    /// The broker's request for an ask doesn't check out (here: signed by
+    /// another key): no decision could end that ask, so it ends at once,
+    /// and the broker is told.
+    func testRefusedRequestEndsTheAsk() throws {
+        try startDaemon()
+        waitLinked()
+        broker.autoRequest = false
+        let pending = confirm("Deploy?")
+        let asked = try XCTUnwrap(broker.wait { $0.askLog.first })
+        let forged = try Envelope.sign(TestRequest(ask: try XCTUnwrap(broker.asks[asked.id]), seal: B64Data(world.brokerSeal.publicKey),
+                                                   issued: now(), expires: asked.ask.expires), type: "request", with: SoftwareSigner())
+        broker.send(LinkMessage(op: "request", request: forged))
+        let result = try XCTUnwrap(pending.wait(5), "the requester isn't left waiting for 120 s")
+        XCTAssertEqual(result.outcome, .unavailable)
+        XCTAssertTrue(result.text?.hasPrefix("BlitzKVM: the JetKVM's request didn't check out (") == true, result.text ?? "")
+        let done = try XCTUnwrap(broker.waitMessage("done") { $0.id == asked.id })
+        XCTAssertEqual(done.ok, false)
+        XCTAssertTrue(done.note?.hasPrefix("request refused: ") == true, done.note ?? "")
+        XCTAssertTrue(daemon.queue.sync { daemon.pending.isEmpty })
     }
 
     func testGrantCoversTheSameAnchorOnly() throws {
@@ -253,10 +295,13 @@ final class DaemonLinkTests: XCTestCase {
         XCTAssertEqual(forgedReq.id, try original.peek(Ask.self).id)
         let approve = try forgedReq.decide(DecisionValue.approve, approver: world.a.id, signer: world.a.presence, now: now())
         broker.send(LinkMessage.decision(forgedReq.id, approve))
-
-        let genuine = broker.offer(original)
-        let deny = try genuine.decide(DecisionValue.deny, approver: world.a.id, signer: world.a.presence, now: now())
-        broker.send(LinkMessage.decision(genuine.id, deny))
-        XCTAssertEqual(pending.wait()?.outcome, .denied)
+        // The ask ends with the refused request: never approved, and the
+        // broker is told why.
+        let result = try XCTUnwrap(pending.wait())
+        XCTAssertEqual(result.outcome, .unavailable)
+        XCTAssertEqual(result.text, "BlitzKVM: the JetKVM's request didn't check out (mismatch)")
+        let done = try XCTUnwrap(broker.waitMessage("done") { $0.id == forgedReq.id })
+        XCTAssertEqual(done.ok, false)
+        XCTAssertEqual(done.note, "request refused: mismatch")
     }
 }

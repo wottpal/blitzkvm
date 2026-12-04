@@ -117,6 +117,24 @@ public enum Maintenance {
     }
 
     static func quote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: #"'\''"#) + "'" }
+
+    /// What a user is told while a failed install keeps approvals off: sudo
+    /// would otherwise just ask for the password, with no word why.
+    public static func offNote(since: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd HH:mm"
+        return "BlitzKVM: approvals are off since an update failed on \(f.string(from: since)); reinstall them in BlitzKVM's Device Settings"
+    }
+
+    /// The PAM client's first look: while the installer's flag is there it
+    /// steps aside at once (exit 3, sudo asks for the password), and says
+    /// why on the user's terminal once no install is running any more.
+    public static func pamPreflight(_ paths: Paths, now: Date = Date()) -> (exit: Int32, line: String?)? {
+        let store = TargetStore(paths: paths)
+        guard store.inMaintenance else { return nil }
+        return (3, store.failedMaintenance(now: now).map(offNote))
+    }
 }
 
 extension Daemon {
@@ -155,8 +173,7 @@ extension Daemon {
             }
             try TargetStore.writeAtomically(Data(Maintenance.script(order, dir: made, state: config.paths.state).utf8),
                                             to: made.appendingPathComponent("run.sh"), mode: 0o700)
-            try TargetStore.writeAtomically(Data("running\n".utf8), to: config.paths.state.appendingPathComponent("maintain.status"),
-                                            mode: 0o644)
+            try TargetStore.writeAtomically(Data("running\n".utf8), to: config.paths.maintainStatus, mode: 0o644)
             try config.launchMaintenance(made)
         } catch {
             if let dir { try? FileManager.default.removeItem(at: dir) }

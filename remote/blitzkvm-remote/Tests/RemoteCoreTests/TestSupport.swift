@@ -67,6 +67,11 @@ final class FakeBroker {
     private(set) var asks: [String: Envelope] = [:]
     /// Offer every ask as a request at once (off: the test calls offer).
     var autoRequest = true
+    /// Reasons to refuse the next asks with, one each (as the broker does
+    /// while its clock isn't set, or with too many requests open).
+    var rejectNext: [(reason: String, code: String?)] = []
+    /// Every ask in the order it came, with when.
+    private(set) var askLog: [(id: String, ask: Ask, at: Date)] = []
     /// How the broker answers a step (true: ok).
     var stepOK = true
     var onStep: ((Step) -> Void)?
@@ -130,8 +135,16 @@ final class FakeBroker {
             conn?.send(LinkMessage(op: "ready", roster: rosterEnv))
         case "ask":
             guard let env = m.ask, let ask = try? env.open(Ask.self, type: "ask", key: world.target) else { return }
-            mark { asks[ask.id] = env }
-            if autoRequest { offerLocked(env) }
+            mark {
+                asks[ask.id] = env
+                askLog.append((ask.id, ask, Date()))
+            }
+            if !rejectNext.isEmpty {
+                let no = rejectNext.removeFirst()
+                conn?.send(LinkMessage(op: "rejected", id: ask.id, reason: no.reason, code: no.code))
+            } else if autoRequest {
+                offerLocked(env)
+            }
         case "step":
             if let step = m.step { onStep?(step) }
             let secret = m.step?.secret != nil
@@ -194,6 +207,21 @@ final class FakeBroker {
     /// The next request for an ask of `kind`, by ask id.
     func waitRequest(kind: String, excluding: Set<String> = []) -> VerifiedRequest? {
         wait { b in b.requests.values.first { $0.ask.kind == kind && !excluding.contains($0.id) } }
+    }
+
+    /// The asks so far, oldest first.
+    var asked: [(id: String, ask: Ask, at: Date)] {
+        cond.lock()
+        defer { cond.unlock() }
+        return askLog
+    }
+
+    /// The request for the `n`th ask of `kind` (from 1), once it came.
+    func waitRequest(kind: String, number n: Int, timeout: TimeInterval = 10) -> VerifiedRequest? {
+        wait(timeout: timeout) { b in
+            let ids = b.askLog.filter { $0.ask.kind == kind }.map(\.id)
+            return ids.count >= n ? b.requests[ids[n - 1]] : nil
+        }
     }
 
     func messages(_ op: String) -> [LinkMessage] {
@@ -261,6 +289,12 @@ final class PendingResult {
 }
 
 func now() -> Int64 { Int64(Date().timeIntervalSince1970) }
+
+extension Array {
+    /// The element, or nil where a failing test has none: an assertion
+    /// then says so, and the run goes on.
+    subscript(at i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
+}
 
 /// Waits on a condition that something else makes true.
 func eventually(_ timeout: TimeInterval = 10, _ check: () -> Bool) -> Bool {
