@@ -3,7 +3,6 @@ import ApprovalKit
 import Combine
 import JetKVMCore
 import LocalAuthentication
-import Network
 import SystemConfiguration
 
 /// Remote approvals on this Mac (approval/PROTOCOL.md): this Mac is an
@@ -52,7 +51,6 @@ final class ApprovalService: ObservableObject, CenterTransport {
     /// The targets the rosters listed last: a target no roster lists any
     /// more takes its stored passwords with it.
     private var knownTargets = Set<String>()
-    private var pathMonitor: NWPathMonitor?
 
     private final class BrokerChannels {
         var direct: (channel: BoxChannel, generation: Int)?
@@ -155,22 +153,9 @@ final class ApprovalService: ObservableObject, CenterTransport {
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.restartChannels("woke") }
         }
-        let monitor = NWPathMonitor()
-        // Updates also come for nothing that matters here (several at
-        // start, a cost flag): only another set of interfaces or gateways
-        // is a new network.
-        var last: String?
-        monitor.pathUpdateHandler = { [weak self] path in
-            let key = "\(path.status) \(path.availableInterfaces.map(\.name).sorted()) \(path.gateways.map { "\($0)" }.sorted())"
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    defer { last = key }
-                    if let last, last != key { self?.restartChannels("network changed") }
-                }
-            }
-        }
-        monitor.start(queue: DispatchQueue(label: "approvals.path"))
-        pathMonitor = monitor
+        NetworkChanges.shared.publisher
+            .sink { [weak self] in MainActor.assumeIsolated { self?.restartChannels("network changed") } }
+            .store(in: &subscriptions)
     }
 
     private func restartChannels(_ why: String) {

@@ -40,7 +40,7 @@ On first launch a welcome screen asks for **Local Network** access (required: Je
 
 ## Using the app
 
-The Devices window (⌘N) holds the device library: a name, an ordered list of addresses (LAN IP, `.local` name, VPN name; `https://…` for TLS) and per-device preferences. Addresses are probed over HTTP in parallel and the earliest that answers wins; probing never opens a WebRTC session, because that would take over an existing one. Devices show as a gallery of screens that light up while the device answers (the same probe, every 30 s while the window is visible); the most recently used one starts selected, so Return connects it. Connecting closes the window; closing the last device window brings it back.
+The Devices window (⌘N) holds the device library: a name, an ordered list of addresses (LAN IP, `.local` name, VPN name; `https://…` for TLS) and per-device preferences. Addresses are probed over HTTP in parallel and the earliest that answers wins; probing never opens a WebRTC session, because that would take over an existing one. Devices show as a gallery of screens that light up while the device answers (the same probe while the window is visible: every 30 s, every 5 s while a device doesn't answer, and at once after this Mac wakes or its network changes; a device counts as offline after two missed probes); the most recently used one starts selected, so Return connects it. Connecting closes the window; closing the last device window brings it back.
 
 **Device › Device Settings…** shows everything about the current window's device in three tabs and applies each change at once:
 - **General:** its name and addresses (applied when you press Return or leave the field), and whether stream quality adapts to the network.

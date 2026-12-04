@@ -64,8 +64,12 @@ struct DevicesView: View {
     @State private var removal: Device?
     @State private var isConfirmingRemoval = false
     /// Probe results; the app's own state (connecting, open) wins over them.
-    @State private var reachability: [Device.ID: DeviceState] = [:]
+    @State private var reachability = DeviceReachability<Device.ID>()
     @State private var isVisible = false
+    /// Counts the reasons to probe now; each restarts the monitor.
+    @State private var rechecks = 0
+    /// The network just changed: the probe waits until it has settled.
+    @State private var isSettling = false
 
     var body: some View {
         Group {
@@ -102,15 +106,30 @@ struct DevicesView: View {
         } message: { _ in
             Text("Its addresses, settings, and saved password are removed from this Mac.")
         }
-        .background(WindowVisibility { isVisible = $0 })
-        .task(id: isVisible ? model.devices : nil) { await monitorReachability() }
+        .background(WindowVisibility { visible in
+            if visible && !isVisible { reachability.recheck() }
+            isVisible = visible
+        })
+        .task(id: isVisible ? ProbeTrigger(devices: model.devices, rechecks: rechecks) : nil) { await monitorReachability() }
+        // A device whose window closed was last probed before it opened.
+        .onChange(of: model.openDeviceIDs) { recheck() }
+        .onReceive(NetworkChanges.shared.publisher) { recheck(settling: true) }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in recheck(settling: true) }
         .environment(\.locale, .englishInUserRegion)
     }
 
     private func status(of device: Device) -> DeviceState {
         if model.probingDeviceIDs.contains(device.id) { return .connecting }
         if model.openDeviceIDs.contains(device.id) { return .open }
-        return reachability[device.id] ?? .checking
+        return DeviceState(reachability.state(of: device.id))
+    }
+
+    /// Old probe answers are in doubt: probe now.
+    private func recheck(settling: Bool = false) {
+        guard isVisible else { return } // becoming visible rechecks
+        reachability.recheck()
+        isSettling = isSettling || settling
+        rechecks += 1
     }
 
     private func add() {
@@ -126,21 +145,39 @@ struct DevicesView: View {
         isConfirmingRemoval = true
     }
 
-    /// Probes every device now and every 30 s while the window is on screen.
-    /// Devices with a window are skipped: that window shows their state.
+    /// Probes every device now and again while the window is on screen: every
+    /// 30 s, every 5 s while a device doesn't answer, and 1 s after a first
+    /// missed probe (`DeviceReachability`). Devices with a window are
+    /// skipped: that window shows their state.
     private func monitorReachability() async {
         guard isVisible else { return }
+        if isSettling {
+            // Network changes come in bursts, and each restarts this task:
+            // the last one probes, once the new network is up.
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled else { return }
+            isSettling = false
+        }
         while !Task.isCancelled {
             let devices = model.devices.filter { !model.openDeviceIDs.contains($0.id) }
-            await withTaskGroup(of: (Device.ID, DeviceState).self) { group in
+            await withTaskGroup(of: (Device.ID, DeviceReachability<Device.ID>.Answer).self) { group in
                 for device in devices {
                     group.addTask { (device.id, await DeviceState.probe(device)) }
                 }
-                for await (id, status) in group { reachability[id] = status }
+                // A cancelled round's probes end unanswered: they say nothing
+                // about the device, and the round that replaced this one may
+                // have its answer already.
+                for await (id, answer) in group where !Task.isCancelled { reachability.record(answer, for: id) }
             }
-            try? await Task.sleep(for: .seconds(30))
+            try? await Task.sleep(for: .seconds(reachability.delay(for: devices.map(\.id))))
         }
     }
+}
+
+/// What the reachability monitor restarts for.
+private struct ProbeTrigger: Equatable {
+    var devices: [Device]
+    var rechecks: Int
 }
 
 // MARK: - State
@@ -152,7 +189,7 @@ private struct DeviceEdit: Identifiable {
 }
 
 private enum DeviceState: Equatable {
-    /// No probe answer yet.
+    /// No probe answer yet, or an offline device is being asked anew.
     case checking
     case online(address: String)
     case offline
@@ -165,12 +202,21 @@ private enum DeviceState: Equatable {
 
     /// Who answers at the device's addresses: the HTTP probe Connect uses
     /// (GET /device), which never opens a session that would take over another.
-    static func probe(_ device: Device) async -> DeviceState {
+    static func probe(_ device: Device) async -> DeviceReachability<Device.ID>.Answer {
         switch await AddressProbe.choose(addresses: device.addresses, expectedDeviceID: device.deviceID,
                                          fetch: AddressProbe.httpFetch(certSHA256: device.certificateSHA256)) {
         case .success(let answer): return .online(address: answer.address)
         case .failure(.identityMismatch): return .otherDevice
-        case .failure(.unreachable): return .offline
+        case .failure(.unreachable): return .none
+        }
+    }
+
+    init(_ state: DeviceReachability<Device.ID>.State) {
+        switch state {
+        case .checking: self = .checking
+        case .online(let address): self = .online(address: address)
+        case .offline: self = .offline
+        case .otherDevice: self = .otherDevice
         }
     }
 
@@ -458,6 +504,9 @@ private struct DeviceScreen: View {
     let width: CGFloat
     let radius: CGFloat
     @Environment(\.colorSchemeContrast) private var contrast
+    /// "Checking…" shows after "Offline", or once a check takes long: a
+    /// quick first check goes straight to its answer.
+    @State private var showsChecking = false
 
     private static let amber = Color(red: 1, green: 0.76, blue: 0.2)
     private static let ember = Color(red: 0.98, green: 0.52, blue: 0.08)
@@ -481,7 +530,7 @@ private struct DeviceScreen: View {
             .offset(x: width * 0.01, y: -width * 0.02)
         }
         .overlay(alignment: .topLeading) {
-            if status != .checking {
+            if status != .checking || showsChecking {
                 StatusBadge(status: status)
                     .padding((width * 0.045).rounded())
                     .transition(.opacity)
@@ -493,6 +542,12 @@ private struct DeviceScreen: View {
                                                    startPoint: .top, endPoint: .bottom), lineWidth: 1))
         .shadow(color: .black.opacity(0.2), radius: 10, y: 4)
         .animation(.easeOut(duration: 0.5), value: status)
+        .animation(.easeOut(duration: 0.5), value: showsChecking)
+        .onChange(of: status) { old, new in showsChecking = new == .checking && old == .offline }
+        .task(id: status) {
+            guard status == .checking, (try? await Task.sleep(for: .milliseconds(400))) != nil else { return }
+            showsChecking = true
+        }
         .environment(\.colorScheme, .dark)
         .accessibilityHidden(true)
     }
@@ -560,7 +615,7 @@ private struct StatusBadge: View {
 
     var body: some View {
         HStack(spacing: 5) {
-            if status == .connecting {
+            if status == .connecting || status == .checking {
                 ProgressView().controlSize(.mini)
             } else {
                 Circle().fill(status.color).frame(width: 7, height: 7)
