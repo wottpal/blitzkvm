@@ -49,13 +49,16 @@ final class ApprovalNotifications: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    func post(_ r: OpenRequest, summary: ApprovalSummary) {
+    /// `quiet`: into the list without a sound (the user is looking at the
+    /// prompt on the remote computer itself).
+    func post(_ r: OpenRequest, summary: ApprovalSummary, quiet: Bool = false) {
         guard let center else { return }
         let content = UNMutableNotificationContent()
         content.title = summary.notificationTitle
         content.body = summary.notificationBody
         content.categoryIdentifier = Self.category
-        content.sound = .default
+        content.sound = quiet ? nil : .default
+        if quiet { content.interruptionLevel = .passive }
         content.threadIdentifier = r.brokerID
         content.userInfo = ["broker": r.brokerID, "request": r.id]
         center.add(UNNotificationRequest(identifier: r.id, content: content, trigger: nil)) { error in

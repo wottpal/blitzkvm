@@ -62,6 +62,8 @@ struct Options {
     /// window (or Settings tab) at launch (and logs its window number, for
     /// `screencapture -l`).
     var openWindow: String?
+    /// `--snapshot-approval-panel <dir>`: the panel's samples as PNGs.
+    var approvalPanelSnapshots: String?
 
     static func parse(_ args: [String]) -> Options {
         var o = Options()
@@ -108,6 +110,7 @@ struct Options {
             case "--type-pauses": o.typePauses = true
             case "--expect-audio": o.expectAudio = next()
             case "--open": o.openWindow = next()
+            case "--snapshot-approval-panel": o.approvalPanelSnapshots = next()
             case "--window-size":
                 let parts = (next() ?? "").split(separator: "x").compactMap { Double($0) }
                 if parts.count == 2 { o.windowSize = (parts[0], parts[1]) }
@@ -162,12 +165,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Self-tests and latency probes: no update checks, library or Keychain.
-    private var isSelfTest: Bool { options.selfTestSeconds != nil || options.latencyProbe != nil }
+    private var isSelfTest: Bool { options.selfTestSeconds != nil || options.latencyProbe != nil || isPanelPreview }
+    /// The approval panel with sample requests, and nothing else.
+    private var isPanelPreview: Bool { options.openWindow == "approval-panel" }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         updater = MainActor.assumeIsolated { Updater(start: !isSelfTest || Updater.feedOverride != nil) }
         // Remote approvals: the JetKVMs this Mac approves for (none in self-tests).
-        if !isSelfTest { MainActor.assumeIsolated { ApprovalService.shared.start() } }
+        if !isSelfTest {
+            MainActor.assumeIsolated {
+                ApprovalService.shared.deviceWindows = { [weak self] in self?.windows ?? [] }
+                ApprovalService.shared.start()
+            }
+        }
         NotificationCenter.default.addObserver(forName: ApprovalService.showSettings, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.showSettings()
@@ -177,10 +187,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = buildMenu()
         if let address = options.device {
             connectAdHoc(address)
-        } else {
+        } else if !isPanelPreview {
             showDevices()
         }
         switch options.openWindow {
+        case "approval-panel":
+            MainActor.assumeIsolated { ApprovalPanelDemo.shared.show() }
         case "settings", "shortcuts", "approvals", "permissions":
             showSettings()
             settingsWindow?.select(SettingsTab(rawValue: options.openWindow?.capitalized ?? "") ?? .general)
@@ -940,6 +952,10 @@ signal(SIGPIPE, SIG_IGN)
 
 let options = Options.parse(CommandLine.arguments)
 let app = BlitzKVMApplication.shared
+if let directory = options.approvalPanelSnapshots {
+    MainActor.assumeIsolated { ApprovalPanelDemo.writeSnapshots(to: directory) }
+    exit(0)
+}
 let delegate = AppDelegate(options: options)
 app.delegate = delegate
 app.setActivationPolicy(.regular)

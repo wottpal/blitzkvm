@@ -132,6 +132,12 @@ public struct ApprovalSummary: Equatable {
     /// that was another device.
     public let requestedBy: String?
     public let requestedElsewhere: Bool
+    /// The prompt's window on the remote screen and that display's size, in
+    /// points from the top left, where the remote computer measured them.
+    public let promptWindow: CGRect?
+    public let display: CGSize?
+    /// The label of the fact that says the same in words.
+    public static let dialogFact = "Dialog"
 
     /// `me` is this Mac's approver id.
     public init(ask: Ask, code: String, roster: Roster?, brokerName: String, passwordStored: Bool, me: String? = nil) {
@@ -182,10 +188,18 @@ public struct ApprovalSummary: Equatable {
                 let n = Self.number
                 var place = "\(n(w.w)) × \(n(w.h)) at \(n(w.x)), \(n(w.y))"
                 if let d = e.display { place += " of \(n(d.w)) × \(n(d.h))" }
-                facts.append(Fact(label: "Dialog", value: place))
+                facts.append(Fact(label: Self.dialogFact, value: place))
             }
         }
         evidence = facts
+        // Whole numbers only: a coordinate no screen has stays out (as in `number`).
+        let sane: (Double) -> Bool = { $0.isFinite && abs($0) < 1_000_000 }
+        promptWindow = ask.evidence?.window.flatMap { w in
+            [w.x, w.y, w.w, w.h].allSatisfy(sane) && w.w > 0 && w.h > 0 ? CGRect(x: w.x, y: w.y, width: w.w, height: w.h) : nil
+        }
+        display = ask.evidence?.display.flatMap { d in
+            sane(d.w) && sane(d.h) && d.w > 0 && d.h > 0 ? CGSize(width: d.w, height: d.h) : nil
+        }
     }
 
     public init(_ request: OpenRequest, broker: PairedBroker?, passwordStored: Bool, me: String? = nil) {
@@ -277,6 +291,8 @@ public struct ApprovalSummary: Equatable {
 public struct ApprovalOutcome: Equatable {
     public let title: String
     public let detail: String?
+    /// The JetKVM could not answer the prompt.
+    public let failed: Bool
 
     /// `byName` is the deciding approver's name, `byMe` whether that is this Mac.
     public init(state: String, byName: String?, byMe: Bool, note: String?) {
@@ -290,6 +306,7 @@ public struct ApprovalOutcome: Equatable {
         case "cancelled": word = "Cancelled on the remote computer"
         default: word = state.capitalized
         }
+        failed = state == "failed"
         let note = note.flatMap { $0.isEmpty ? nil : $0 }
         if let byName, !byMe, state == "approved" || state == "denied" || state == "done" || state == "failed" {
             title = "Handled on \(byName)"

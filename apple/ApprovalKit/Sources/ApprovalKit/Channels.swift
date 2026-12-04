@@ -33,6 +33,13 @@ public final class BoxChannel: NSObject, URLSessionTaskDelegate, @unchecked Send
     private var lastHeard = Date()
     private static let silence: TimeInterval = 45
     private static let readyDeadline: TimeInterval = 10
+    /// The largest message the channel takes. The largest a broker sends is
+    /// a screen's box: its JPEG (up to `ScreenShot.maxJPEG`) is base64 in
+    /// the sealed JSON, and the box is base64 again in the frame, so 16/9 of
+    /// the JPEG plus the envelope (about 116 KiB). A message over the limit
+    /// fails the receive and the channel reconnects, and the broker then
+    /// sends the same picture again.
+    public static let maxMessage = 256 << 10
 
     public init(url: URL, route: Route, brokerID: String, approverID: String, transport: EnvelopeSigner,
                 serverTrust: (@Sendable (SecTrust) -> Bool)? = nil,
@@ -119,7 +126,7 @@ public final class BoxChannel: NSObject, URLSessionTaskDelegate, @unchecked Send
         let gen = generation
         let session = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: nil)
         let task = session.webSocketTask(with: url)
-        task.maximumMessageSize = 64 << 10
+        task.maximumMessageSize = Self.maxMessage
         self.session = session
         self.task = task
         task.resume()

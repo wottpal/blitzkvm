@@ -111,6 +111,9 @@ public final class ApprovalCenter: ObservableObject {
     public var onRequest: ((OpenRequest) -> Void)?
     /// Called when a request ends, approved or not.
     public var onStatus: ((OpenRequest) -> Void)?
+    /// A request that wasn't taken, and why, for the app's log: one dropped
+    /// without a word looks like a prompt that was never detected.
+    public var onDrop: ((String) -> Void)?
     public var now: () -> Int64 = { Int64(Date().timeIntervalSince1970) }
     private let file: URL?
     /// Pairing tokens this owner issued (in memory): an enrollment is
@@ -226,8 +229,19 @@ public final class ApprovalCenter: ObservableObject {
     }
 
     func add(request env: Envelope, brokerID: String) {
-        guard let roster = roster(brokerID), let verified = try? VerifiedRequest(env, roster: roster, now: now()),
-              !requests.contains(where: { $0.id == verified.id }), !history.contains(where: { $0.id == verified.id }) else { return }
+        guard let roster = roster(brokerID) else {
+            onDrop?("a request from a JetKVM whose roster isn't here")
+            return
+        }
+        let verified: VerifiedRequest
+        do {
+            verified = try VerifiedRequest(env, roster: roster, now: now())
+        } catch {
+            // Also this device's clock: an ask "from the future" is dropped.
+            onDrop?("a request didn't check out: \(error)")
+            return
+        }
+        guard !requests.contains(where: { $0.id == verified.id }), !history.contains(where: { $0.id == verified.id }) else { return }
         let r = OpenRequest(brokerID: brokerID, verified: verified, received: Date())
         requests.append(r)
         onRequest?(r)
@@ -242,7 +256,17 @@ public final class ApprovalCenter: ObservableObject {
     }
 
     func status(id: String, state: String, by: String?, note: String?, brokerID: String? = nil) {
-        guard let i = requests.firstIndex(where: { $0.id == id && (brokerID == nil || $0.brokerID == brokerID) }) else { return }
+        guard let i = requests.firstIndex(where: { $0.id == id && (brokerID == nil || $0.brokerID == brokerID) }) else {
+            // The broker corrects an end it reported too early: the remote
+            // computer didn't take the decision after all.
+            if state == "failed", let h = history.firstIndex(where: { $0.id == id && (brokerID == nil || $0.brokerID == brokerID) }),
+               history[h].state == "done" {
+                history[h].state = state
+                history[h].note = note
+                onStatus?(history[h])
+            }
+            return
+        }
         requests[i].state = state
         requests[i].by = by ?? requests[i].by
         requests[i].note = note

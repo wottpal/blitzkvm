@@ -1157,7 +1157,7 @@ final class DeviceWindowController: NSWindowController, NSWindowDelegate, Engine
             device.lastConnected = Date()
             onConnected?(self)
             // Approvals reach the JetKVM where this window does (roaming too).
-            ApprovalService.shared.deviceConnected(engine: engine, address: address)
+            ApprovalService.shared.deviceConnected(self, engine: engine, address: address)
             if showsSetupOnConnect {
                 showsSetupOnConnect = false
                 showSettings(.jetKVM)

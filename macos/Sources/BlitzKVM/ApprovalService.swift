@@ -42,6 +42,19 @@ final class ApprovalService: ObservableObject, CenterTransport {
 
     let notifications = ApprovalNotifications()
     private lazy var panel = ApprovalPanelController(service: self)
+    private lazy var hint = ApprovalHintController(service: self)
+    /// The device windows (the app delegate sets it).
+    var deviceWindows: (() -> [DeviceWindowController])?
+    /// The broker each device window's JetKVM is, as its identity-pinned
+    /// session said (`getApprovalsState`); a URL alone could be another
+    /// JetKVM by now (a DHCP lease that moved).
+    private var brokerOfWindow: [ObjectIdentifier: String] = [:]
+    /// Requests that show as a hint in their device window and not in the
+    /// panel: the user is looking at the prompt itself (`ApprovalAttention`).
+    @Published private(set) var hinted: Set<String> = []
+    /// Hinted requests the user hid: not in the hint, still waiting to move
+    /// to the panel when the user looks away.
+    @Published private(set) var hintHidden: Set<String> = []
     private var channels: [String: BrokerChannels] = [:]
     private var outbox = ApprovalOutbox()
     private var generation = 0
@@ -82,6 +95,7 @@ final class ApprovalService: ObservableObject, CenterTransport {
         center.transport = self
         center.onRequest = { [weak self] in self?.requestArrived($0) }
         center.onStatus = { [weak self] in self?.requestEnded($0) }
+        center.onDrop = { AppLog.log("approvals: \($0)") }
         self.keys = keys
         self.center = center
         // @Published sends the new value before the property has it.
@@ -225,10 +239,15 @@ final class ApprovalService: ObservableObject, CenterTransport {
     private static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     /// A device window connected at `address`: see deviceState.
-    func deviceConnected(engine: EngineProcess, address: String) {
+    func deviceConnected(_ window: DeviceWindowController, engine: EngineProcess, address: String) {
+        // Until this session says which broker it is, the window shows no hint.
+        brokerOfWindow[ObjectIdentifier(window)] = nil
         guard let center, !center.brokers.isEmpty else { return }
         Task {
             if let state = try? await engine.call("getApprovalsState", as: DeviceApprovals.self) {
+                if let b = center.broker(state.broker.id), b.broker == state.broker {
+                    brokerOfWindow[ObjectIdentifier(window)] = b.id
+                }
                 deviceState(state, address: address)
             }
         }
@@ -258,19 +277,63 @@ final class ApprovalService: ObservableObject, CenterTransport {
         center?.expire()
         outbox.prune(at: Self.now)
         if ended.contains(where: { $0.until < Date() }) { ended.removeAll { $0.until < Date() } }
+        // The user looked away from a hinted request (another Space or app,
+        // out of full screen, idle): it goes to the panel, with its sound.
+        if let center, !hinted.isEmpty {
+            // Requests can also go without a status (a roster change, Turn Off).
+            hinted.formIntersection(center.requests.map(\.id))
+            hintHidden.formIntersection(hinted)
+            let left = center.requests.filter { hinted.contains($0.id) && watchedWindow($0) == nil }
+            if !left.isEmpty {
+                AppLog.log("approvals: \(left.count == 1 ? "request \(left[0].id)" : "\(left.count) requests") no longer in view: panel")
+                hinted.subtract(left.map(\.id))
+                hintHidden.subtract(left.map(\.id))
+                for r in left where r.state == "pending" { notifications.post(r, summary: summary(r)) }
+                panel.show()
+            }
+            hint.update()
+        }
         // Requests also go with their target or broker (a roster change, Turn Off).
         panel.update()
     }
 
+    /// The window of the request's JetKVM, when the user is looking at it.
+    private func watchedWindow(_ r: OpenRequest) -> DeviceWindowController? {
+        guard let window = deviceWindows?().first(where: { brokerOfWindow[ObjectIdentifier($0)] == r.brokerID }),
+              window.approvalAttention().isWatching else { return nil }
+        return window
+    }
+
     private func requestArrived(_ r: OpenRequest) {
-        AppLog.log("approvals: request \(r.id) (\(r.ask.kind)) from \(center?.broker(r.brokerID)?.name ?? r.brokerID)")
-        notifications.post(r, summary: summary(r))
-        panel.show()
+        let watched = watchedWindow(r)
+        AppLog.log("approvals: request \(r.id) (\(r.ask.kind)) from \(center?.broker(r.brokerID)?.name ?? r.brokerID)"
+            + (watched == nil ? "" : ", in view: a hint in its window"))
+        notifications.post(r, summary: summary(r), quiet: watched != nil)
+        if let watched {
+            hinted.insert(r.id)
+            hint.show(in: watched)
+        } else {
+            panel.show()
+        }
+    }
+
+    /// The user answers this one on the remote computer itself. It stays
+    /// hinted (out of sight), so it still moves to the panel if they look away.
+    func dismissHint(_ id: String) {
+        hintHidden.insert(id)
+        hint.update()
     }
 
     private func requestEnded(_ r: OpenRequest) {
+        let seconds = Int(Date().timeIntervalSince(r.received).rounded())
+        AppLog.log("approvals: request \(r.id) \(r.state) after \(seconds) s"
+            + (approverName(r.by, brokerID: r.brokerID).map { " (\($0))" } ?? "")
+            + (r.note.flatMap { $0.isEmpty ? nil : ": \($0)" } ?? ""))
         notifications.remove(r.id)
         answered[r.id] = nil
+        hintHidden.remove(r.id)
+        if hinted.remove(r.id) != nil { hint.update() }
+        ended.removeAll { $0.request.id == r.id } // an end the broker corrected
         ended.insert((r, Date().addingTimeInterval(Self.endedFor)), at: 0)
         panel.update()
     }
@@ -287,7 +350,13 @@ final class ApprovalService: ObservableObject, CenterTransport {
         return center?.roster(brokerID)?.approver(id)?.name
     }
 
-    func showPanel() { panel.show() }
+    /// The panel with every open request; hints move there.
+    func showPanel() {
+        hinted.removeAll()
+        hintHidden.removeAll()
+        hint.update()
+        panel.show()
+    }
 
     /// Approves with Touch ID (or the Mac's password): one evaluated context
     /// signs with the presence key and opens the stored password. `typed`
