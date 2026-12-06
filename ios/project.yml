@@ -87,6 +87,9 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         BKKeychainAccessGroup: $(AppIdentifierPrefix)com.fmdlabs.blitzkvm.shared
+        # true only together with the entitlement
+        # com.apple.developer.usernotifications.filtering (README, Push notifications)
+        BKFiltersNotifications: false
         NSExtension:
           NSExtensionPointIdentifier: com.apple.usernotifications.service
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService

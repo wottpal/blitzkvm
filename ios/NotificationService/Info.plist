@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>BKFiltersNotifications</key>
+	<false/>
 	<key>BKKeychainAccessGroup</key>
 	<string>$(AppIdentifierPrefix)com.fmdlabs.blitzkvm.shared</string>
 	<key>CFBundleDevelopmentRegion</key>

@@ -26,6 +26,15 @@ enum AppConfig {
         set { defaults.set(newValue, forKey: repeatKey) }
     }
 
+    /// Whether the notification service extension may drop a push
+    /// (Info.plist's BKFiltersNotifications, set together with the
+    /// com.apple.developer.usernotifications.filtering entitlement, which
+    /// Apple grants per team). Without the entitlement, empty content
+    /// hides nothing, so the extension shows the note instead.
+    static var filtersNotifications: Bool {
+        Bundle.main.object(forInfoDictionaryKey: "BKFiltersNotifications") as? Bool ?? false
+    }
+
     /// The shared keychain access group ("<team>.com.fmdlabs.blitzkvm.shared",
     /// Info.plist's BKKeychainAccessGroup). Nil in builds without a team,
     /// whose AppIdentifierPrefix is empty: they use the default group.

@@ -71,6 +71,10 @@ struct NotificationText: Equatable {
     var repeats = 0
     /// The request ended: no sound, no actions.
     var ended = false
+    /// Nothing to tell: the request was withdrawn on the computer (answered
+    /// or closed there, so the person at it knows). The extension clears the
+    /// request's notifications and shows none where it may filter.
+    var hidden = false
 
     init(title: String, body: String, thread: String, requestID: String?, repeats: Int = 0, ended: Bool = false) {
         self.title = title; self.body = body; self.thread = thread; self.requestID = requestID
@@ -92,6 +96,7 @@ struct NotificationText: Equatable {
         case let .ended(id, state, by, broker, roster):
             self.init(title: broker.name, body: Self.outcome(state, by: by.flatMap { roster.approver($0)?.name }),
                       thread: broker.id, requestID: id, ended: true)
+            hidden = state == "cancelled"
         case let .enrolling(name, broker):
             self.init(title: broker.name, body: "“\(name)” asks to pair. Admit it in BlitzKVM on the Mac that showed the pairing code.", thread: broker.id, requestID: nil)
         }

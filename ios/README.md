@@ -81,6 +81,16 @@ opens the box with the seal key, checks the request against the roster the app s
 **Deny** works from the notification (the transport key signs it; iOS asks to unlock first). Approving always
 happens in the app, because Face ID can't run in an extension.
 
+When a request ends, the broker sends a quiet push. The extension removes the request's earlier notifications and
+shows a quiet note of how it ended ("Approved on …", "Expired"). A request withdrawn on the computer (answered or
+closed there) needs no note: the extension shows nothing for it, but only with the entitlement
+`com.apple.developer.usernotifications.filtering`, which Apple grants per team on request (the Account Holder
+submits [the request form](https://developer.apple.com/contact/request/notification-service)). Without the
+entitlement, an extension can't drop a push, so it shows the note ("Withdrawn: …"). After Apple grants it, do both in `project.yml`, then run `xcodegen`:
+
+1. Add `com.apple.developer.usernotifications.filtering: true` to the NotificationService target's entitlements.
+2. Set `BKFiltersNotifications: true` in its Info.plist properties.
+
 ## Pairing
 
 1. On a Mac that owns the JetKVM, BlitzKVM shows a pairing code (QR, `blitzkvm-pair:…`), valid for 5 minutes.

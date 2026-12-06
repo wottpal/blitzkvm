@@ -93,6 +93,17 @@ final class NotificationTextTests: XCTestCase {
         XCTAssertEqual(expired.body, "Expired: nobody answered in time.")
         let withdrawn = try XCTUnwrap(try text(f, f.userInfo(box: try f.box(["op": "status", "id": ask.id, "state": "cancelled"]))))
         XCTAssertTrue(withdrawn.body.hasPrefix("Withdrawn"))
+        // Only a withdrawn request goes without a note (where the extension may filter).
+        XCTAssertTrue(withdrawn.hidden)
+        XCTAssertEqual(withdrawn.requestID, ask.id, "its earlier notifications are still cleared")
+        XCTAssertFalse(approved.hidden)
+        XCTAssertFalse(expired.hidden)
+        for state in ["denied", "done", "failed"] {
+            let t = try XCTUnwrap(try text(f, f.userInfo(box: try f.box(["op": "status", "id": ask.id, "state": state]))))
+            XCTAssertFalse(t.hidden, state)
+        }
+        let request = try XCTUnwrap(try text(f, f.userInfo(box: try f.requestBox(ask))))
+        XCTAssertFalse(request.hidden)
     }
 
     func testEnrollingNamesTheDevice() throws {

@@ -46,6 +46,9 @@ final class NotificationService: UNNotificationServiceExtension {
             contentHandler(content)
             return
         }
+        // A withdrawn request shows nothing where the extension may filter
+        // (an empty content drops the push).
+        let silent = text.hidden && AppConfig.filtersNotifications
         // The request's earlier notifications go once this one shows.
         let center = UNUserNotificationCenter.current()
         center.getDeliveredNotifications { delivered in
@@ -54,7 +57,7 @@ final class NotificationService: UNNotificationServiceExtension {
                     && (n.request.content.userInfo[AppConfig.requestKey] as? String == id || n.request.identifier.hasPrefix(id))
             }.map(\.request.identifier)
             if !older.isEmpty { center.removeDeliveredNotifications(withIdentifiers: older) }
-            contentHandler(content)
+            contentHandler(silent ? UNNotificationContent() : content)
         }
     }
 
