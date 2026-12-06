@@ -17,7 +17,7 @@ final class SimulatorTests: XCTestCase {
     }
 
     func testVaultRoundTrip() throws {
-        let vault = Vaults.make(store: MemoryBlobStore())
+        let vault = SecretVault(store: MemoryBlobStore())
         XCTAssertFalse(vault.has(target: "t", kind: SecretKind.mac))
         try vault.store("pässwörd^`", target: "t", kind: SecretKind.mac)
         XCTAssertTrue(vault.has(target: "t", kind: SecretKind.mac))

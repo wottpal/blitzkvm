@@ -32,10 +32,11 @@ final class AppModel {
 
     /// Loads the keys (made in the Secure Enclave the first time).
     func loadKeys() {
-        #if targetEnvironment(simulator) && DEBUG
+        #if DEBUG
         if DemoData.requested, let demo = try? DemoData.session() {
             session = demo
-            if let i = DemoData.openIndex, demo.center.requests.indices.contains(i) { openRequest = demo.center.requests[i].id }
+            let all = demo.center.requests + demo.center.history
+            if let i = DemoData.openIndex, all.indices.contains(i) { openRequest = all[i].id }
             if let screen = DemoData.screen { self.screen = screen }
             return
         }
@@ -111,12 +112,16 @@ final class AppModel {
         switch response.actionIdentifier {
         case AppConfig.denyAction:
             // The app may have been launched in the background for this.
-            let task = UIApplication.shared.beginBackgroundTask(withName: "Deny")
+            var task = UIBackgroundTaskIdentifier.invalid
+            task = UIApplication.shared.beginBackgroundTask(withName: "Deny") {
+                UIApplication.shared.endBackgroundTask(task)
+                task = .invalid
+            }
             await session.deny(notification: userInfo, identifier: response.notification.request.identifier)
-            UIApplication.shared.endBackgroundTask(task)
+            if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
         case UNNotificationDefaultActionIdentifier:
             screen = .requests
-            if let r = await session.request(for: userInfo) { openRequest = r.id }
+            if let r = await session.request(for: userInfo, identifier: response.notification.request.identifier) { openRequest = r.id }
         default:
             break
         }

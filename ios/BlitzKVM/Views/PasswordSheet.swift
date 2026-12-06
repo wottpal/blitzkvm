@@ -23,7 +23,11 @@ struct PasswordSheet: View {
                     SecureField("Repeat Password", text: $confirmation)
                         .onSubmit(save)
                 } footer: {
-                    Text(footer)
+                    if !confirmation.isEmpty && password != confirmation {
+                        Text("The passwords don't match.").foregroundStyle(.red)
+                    } else {
+                        Text(footer)
+                    }
                 }
                 if let error {
                     Section { Text(error).foregroundStyle(.red) }
@@ -31,7 +35,7 @@ struct PasswordSheet: View {
             }
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
-            .navigationTitle(KindInfo.secretName(kind))
+            .navigationTitle(ApprovalSummary.passwordName(kind))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -51,7 +55,6 @@ struct PasswordSheet: View {
 
     private func save() {
         guard valid, !saving else { return }
-        if password != confirmation { error = "The passwords don't match."; return }
         saving = true
         Task {
             defer { saving = false }

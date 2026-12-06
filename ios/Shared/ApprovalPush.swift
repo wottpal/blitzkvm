@@ -80,7 +80,7 @@ struct NotificationText: Equatable {
     /// "<target>: <ask title>" / "Code <code> · <kind>".
     init(request: VerifiedRequest, roster: Roster, brokerID: String) {
         let target = roster.target(request.ask.target)?.name ?? "Computer"
-        self.init(title: "\(target): \(request.ask.title)", body: "Code \(request.code) · \(KindInfo.name(request.ask.kind))",
+        self.init(title: "\(target): \(request.ask.title)", body: "Code \(request.code) · \(ApprovalSummary.kindName(request.ask.kind))",
                   thread: brokerID, requestID: request.id)
     }
 
@@ -93,7 +93,7 @@ struct NotificationText: Equatable {
             self.init(title: broker.name, body: Self.outcome(state, by: by.flatMap { roster.approver($0)?.name }),
                       thread: broker.id, requestID: id, ended: true)
         case let .enrolling(name, broker):
-            self.init(title: broker.name, body: "“\(name)” asks to pair. Open to review.", thread: broker.id, requestID: nil)
+            self.init(title: broker.name, body: "“\(name)” asks to pair. Admit it in BlitzKVM on the Mac that showed the pairing code.", thread: broker.id, requestID: nil)
         }
     }
 

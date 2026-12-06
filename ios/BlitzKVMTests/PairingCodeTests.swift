@@ -33,8 +33,6 @@ final class PairingCodeTests: XCTestCase {
     func testFormat() {
         XCTAssertEqual(Format.grouped("0123456789abcdef01234567"), "0123 4567 89ab cdef 0123 4567")
         XCTAssertEqual(Format.grouped("abcdef"), "abcd ef")
-        XCTAssertEqual(Format.timeLeft(42), "0:42")
-        XCTAssertEqual(Format.timeLeft(90), "1:30")
         XCTAssertEqual(Format.host("https://relay.example.workers.dev/"), "relay.example.workers.dev")
         XCTAssertNil(Format.host(nil))
     }

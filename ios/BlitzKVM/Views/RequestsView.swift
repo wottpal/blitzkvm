@@ -119,7 +119,7 @@ struct RequestRow: View {
                 Text(request.ask.title)
                     .font(.headline)
                     .lineLimit(2)
-                Text("\(target) · \(KindInfo.name(request.ask.kind))")
+                Text("\(target) · \(ApprovalSummary.kindName(request.ask.kind))")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 if !request.isPending {
@@ -137,7 +137,7 @@ struct RequestRow: View {
                         .font(.title2.weight(.semibold))
                         .monospacedDigit()
                         .accessibilityLabel("Code \(request.verified.code.map(String.init).joined(separator: " "))")
-                    TimeLeft(expires: Date(timeIntervalSince1970: TimeInterval(request.ask.expires)))
+                    TimeLeft(expires: request.ask.expires)
                         .font(.caption)
                 }
             }

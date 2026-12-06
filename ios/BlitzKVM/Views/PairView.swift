@@ -105,7 +105,7 @@ struct PairView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 8)
             }
-            if let host = Format.host(invite.relay) {
+            if let host = RelayTransport.url(invite.relay)?.host() {
                 Section {
                     TextField("Name", text: $name)
                         .textInputAutocapitalization(.words)

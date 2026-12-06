@@ -14,9 +14,4 @@ enum Format {
         guard let url, let host = URL(string: url)?.host() else { return nil }
         return host
     }
-
-    /// "0:42", "1:30": the time left of a request.
-    static func timeLeft(_ seconds: Int) -> String {
-        String(format: "%d:%02d", seconds / 60, seconds % 60)
-    }
 }

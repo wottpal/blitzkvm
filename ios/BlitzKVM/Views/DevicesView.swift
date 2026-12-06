@@ -64,7 +64,10 @@ struct BrokerDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var confirmRemove = false
     @State private var error: String?
-    @State private var unlockError: String?
+    /// The computer an unlock request is on its way to, and how the last
+    /// one went.
+    @State private var unlocking: String?
+    @State private var unlockNote: String?
 
     var body: some View {
         if let broker = center.broker(brokerID) {
@@ -102,23 +105,20 @@ struct BrokerDetailView: View {
                         HStack {
                             Label(t.name, systemImage: "desktopcomputer")
                             Spacer()
-                            Button("Unlock") {
-                                Task {
-                                    do {
-                                        try await session.unlock(brokerID: brokerID, target: t.id)
-                                    } catch {
-                                        unlockError = ErrorText.describe(error)
-                                    }
-                                }
+                            if unlocking == t.id {
+                                ProgressView()
+                            } else {
+                                Button("Unlock") { unlock(t) }
+                                    .buttonStyle(.borderless)
+                                    .disabled(unlocking != nil)
+                                    .accessibilityHint("Asks \(t.name) to unlock its screen. If it's locked, a request comes up to approve.")
                             }
-                            .buttonStyle(.borderless)
-                            .accessibilityHint("Asks \(t.name) to unlock its screen. If it's locked, a request comes up to approve.")
                         }
                     }
                 } header: {
                     Text("Computers")
                 } footer: {
-                    Text(unlockError ?? "Requests come from these computers. Unlock asks a locked one for its password; you approve it here.")
+                    Text(unlockNote ?? "Requests come from these computers. Unlock asks a locked one for its password; you approve it here.")
                 }
 
                 Section("Approvers") {
@@ -206,6 +206,20 @@ struct BrokerDetailView: View {
                 Button("Admit") { admit(e, asOwner: false) }
                 Button("Admit as Owner") { admit(e, asOwner: true) }
                 Button("Decline", role: .destructive) { session.decline(e) }
+            }
+        }
+    }
+
+    private func unlock(_ t: Target) {
+        unlocking = t.id
+        unlockNote = nil
+        Task {
+            defer { unlocking = nil }
+            do {
+                try await session.unlock(brokerID: brokerID, target: t.id)
+                unlockNote = "Asked \(t.name) to unlock. If its screen is locked, a request comes up to approve."
+            } catch {
+                unlockNote = ErrorText.describe(error)
             }
         }
     }

@@ -50,7 +50,7 @@ enum ErrorText {
     static func describeRelay(_ status: Int) -> String {
         switch status {
         case 401: "The relay refused the request. Check that this iPhone sets its clock automatically."
-        case 403: "The relay doesn't list this iPhone yet: no owner has admitted it."
+        case 403: "The relay doesn't accept this iPhone: no owner has admitted it yet, or an owner removed it."
         case 404: "The relay doesn't know this JetKVM yet: it hasn't connected to the relay."
         case 429: "Too many attempts. Try again later."
         case 0: "The relay didn't answer."

@@ -59,7 +59,7 @@ struct SettingsView: View {
     }
 
     private func storedSummary(_ target: String) -> String {
-        let count = KindInfo.secretKinds.filter { session.hasPassword(target: target, kind: $0) }.count
+        let count = ApprovalSummary.passwordKinds.filter { session.hasPassword(target: target, kind: $0) }.count
         return count == 0 ? "None" : "\(count) stored"
     }
 
@@ -167,10 +167,10 @@ struct TargetPasswordsView: View {
 
     var body: some View {
         Form {
-            ForEach(KindInfo.secretKinds, id: \.self) { kind in
+            ForEach(ApprovalSummary.passwordKinds, id: \.self) { kind in
                 Section {
                     let stored = session.hasPassword(target: targetID, kind: kind)
-                    LabeledContent(KindInfo.secretName(kind), value: stored ? "Stored" : "Not stored")
+                    LabeledContent(ApprovalSummary.passwordName(kind), value: stored ? "Stored" : "Not stored")
                     Button(stored ? "Replace…" : "Set…") { editing = kind }
                     if stored {
                         Button("Remove", role: .destructive) { removing = kind }
@@ -188,7 +188,7 @@ struct TargetPasswordsView: View {
             PasswordSheet(targetID: targetID, targetName: targetName, kind: item.id)
                 .environment(session)
         }
-        .confirmationDialog("Remove the \(removing.map(KindInfo.secretName) ?? "password")?",
+        .confirmationDialog("Remove the \(removing.map(ApprovalSummary.passwordName) ?? "password")?",
                             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                             titleVisibility: .visible) {
             Button("Remove", role: .destructive) {

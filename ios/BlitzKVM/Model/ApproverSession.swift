@@ -7,7 +7,7 @@ import UIKit
 
 /// What this iPhone sent for a request, until the broker's status arrives.
 enum SentDecision: Equatable {
-    case sending
+    case sending(approving: Bool)
     case approved(grant: Bool)
     case denied
 }
@@ -31,7 +31,9 @@ enum PairingPhase: Equatable {
 @MainActor @Observable
 final class ApproverSession {
     let keys: ApproverKeys
-    let vault: PasswordVault
+    /// A Secure Enclave key behind Face ID on a device, a software key on
+    /// the Simulator (development).
+    let vault: SecretVault
     private(set) var center: ApprovalCenter
     private(set) var relayStates: [String: RelayState] = [:]
     private(set) var sent: [String: SentDecision] = [:]
@@ -47,13 +49,14 @@ final class ApproverSession {
     /// Per broker, the last outbox box taken: the next fetch acknowledges it.
     @ObservationIgnored private var outboxAck: [String: Int64] = [:]
     @ObservationIgnored private var pairingTask: Task<Void, Never>?
+    @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var badge: AnyCancellable?
 
     static let nameKey = "approverName"
 
     init(keys: ApproverKeys, store: BlobStore, name: String, file: URL?) {
         self.keys = keys
-        vault = Vaults.make(store: store)
+        vault = SecretVault(store: store)
         transport = RelayTransport(keys: keys)
         center = ApprovalCenter(keys: keys, name: name, platform: "ios", file: file)
         attach(center)
@@ -105,8 +108,24 @@ final class ApproverSession {
     /// Fetches what the brokers queued for this iPhone. `sync` first asks
     /// the brokers for their roster and open requests (they arrive a moment
     /// later, so the outbox is fetched again).
+    ///
+    /// One runs at a time. A caller that comes while one runs waits for it,
+    /// since it wants what that one fetches (a notification's request, the
+    /// request a Deny names), then runs its own if it asked for a sync.
     func refresh(sync: Bool = false) async {
-        guard !isRefreshing else { return }
+        while let running = refreshTask {
+            await running.value
+            if !sync { return }
+        }
+        let task = Task {
+            await fetchAll(sync: sync)
+            refreshTask = nil
+        }
+        refreshTask = task
+        await task.value
+    }
+
+    private func fetchAll(sync: Bool) async {
         isRefreshing = true
         defer {
             isRefreshing = false
@@ -170,12 +189,12 @@ final class ApproverSession {
         return nil
     }
 
-    /// The request a notification is about: the one it names, else the only
-    /// pending one of its broker (a push without the box).
-    func request(for userInfo: [AnyHashable: Any]) async -> OpenRequest? {
-        let id = receive(push: userInfo)
+    /// The request a notification is about: the one it names (in its
+    /// payload or its identifier), else the only pending one of its broker.
+    func request(for userInfo: [AnyHashable: Any], identifier: String) async -> OpenRequest? {
+        let id = receive(push: userInfo) ?? Notifications.requestID(identifier: identifier)
         func find() -> OpenRequest? {
-            if let id { return center.requests.first { $0.id == id } }
+            if let id { return center.requests.first { $0.id == id } ?? center.history.first { $0.id == id } }
             guard let broker = ApprovalPush(userInfo: userInfo)?.brokerID else { return nil }
             let pending = center.requests.filter { $0.brokerID == broker && $0.state == "pending" }
             return pending.count == 1 ? pending[0] : nil
@@ -199,10 +218,10 @@ final class ApproverSession {
             do {
                 secret = try vault.secret(target: r.ask.target, kind: r.ask.secret, context: context)
             } catch {
-                throw UserError("The stored \(KindInfo.secretName(r.ask.secret)) can't be read: Face ID changed, which ends this iPhone's keys. "
+                throw UserError("The stored \(ApprovalSummary.passwordName(r.ask.secret)) can't be read: Face ID changed, which ends this iPhone's keys. "
                     + "Reset them in Settings › This iPhone, then pair again.")
             }
-            guard secret != nil else { throw UserError("No \(KindInfo.secretName(r.ask.secret)) is stored for \(target).") }
+            guard secret != nil else { throw UserError("No \(ApprovalSummary.passwordName(r.ask.secret)) is stored for \(target).") }
         }
         try await deliver(r, as: .approved(grant: grant)) {
             try self.center.approve(r, grant: grant, secret: secret, presence: self.keys.presence(with: context))
@@ -229,7 +248,7 @@ final class ApproverSession {
     }
 
     private func deliver(_ r: OpenRequest, as decision: SentDecision, _ make: () throws -> Void) async throws {
-        sent[r.id] = .sending
+        sent[r.id] = .sending(approving: decision != .denied)
         transport.forgetLastSend() // an earlier send's result mustn't pass for this one's
         do {
             try make()
@@ -257,7 +276,13 @@ final class ApproverSession {
         receive(push: userInfo)
         if !center.requests.contains(where: { $0.id == id }) { await refresh() }
         guard let r = center.requests.first(where: { $0.id == id }), r.state == "pending", sent[r.id] == nil else { return }
-        try? await deny(r)
+        do {
+            try await deny(r)
+        } catch {
+            // iOS removed the notification already: without this, the
+            // request looks denied while it still waits.
+            Notifications.denyFailed(requestID: r.id, title: r.ask.title)
+        }
     }
 
     // MARK: Owners
@@ -284,7 +309,7 @@ final class ApproverSession {
     /// Stores a password after a Face ID (storing itself needs none).
     func storePassword(_ password: String, target: String, targetName: String, kind: String) async throws {
         let context = LAContext()
-        try await Biometrics.authenticate(context, reason: "Store the \(KindInfo.secretName(kind)) for \(targetName)")
+        try await Biometrics.authenticate(context, reason: "Store the \(ApprovalSummary.passwordName(kind)) for \(targetName)")
         try vault.store(password, target: target, kind: kind)
         passwordsVersion += 1
     }
@@ -308,11 +333,12 @@ final class ApproverSession {
             Task { try? await relay.unregister(approver: keys.id, transport: keys.transport) }
         }
         outboxAck[broker.id] = nil
+        registered = registered.filter { !$0.hasPrefix(broker.id + " ") } // pairing it again registers again
         center.remove(brokerID: broker.id)
         relayStates[broker.id] = nil
         let remaining = Set(center.brokers.flatMap { $0.decodedRoster?.targets.map(\.id) ?? [] })
         for t in targets where !remaining.contains(t) {
-            for kind in KindInfo.secretKinds { vault.remove(target: t, kind: kind) }
+            for kind in ApprovalSummary.passwordKinds { vault.remove(target: t, kind: kind) }
         }
         passwordsVersion += 1
     }
@@ -352,7 +378,7 @@ final class ApproverSession {
     /// iPhone (the roster arrives in the outbox) and registers for pushes.
     private func runPairing(_ invite: PairingInvite, name: String) async {
         let id = invite.broker.id
-        guard let relayURL = invite.relay.flatMap(URL.init(string:)), relayURL.host() != nil else {
+        guard let relayURL = RelayTransport.url(invite.relay) else {
             pairing = .failed(Self.noRelayMessage(invite.name))
             return
         }

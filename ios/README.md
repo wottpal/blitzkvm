@@ -24,10 +24,10 @@ password.
 |---|---|
 | `project.yml` | XcodeGen spec; `BlitzKVM.xcodeproj` is generated from it (both are committed) |
 | `Config/` | `Base.xcconfig` (shared settings), `Local.xcconfig.example` (the signing team, copied to the gitignored `Local.xcconfig`) |
-| `BlitzKVM/` | The app: `App/` (entry point, app delegate), `Model/` (session, relay transport, pairing, notifications, review content), `Views/` (SwiftUI) |
+| `BlitzKVM/` | The app: `App/` (entry point, app delegate), `Model/` (session, relay transport, pairing, notifications), `Views/` (SwiftUI; `Views/Review/` the request review, which reads ApprovalKit's `ApprovalSummary`, as the Mac does) |
 | `NotificationService/` | The Notification Service Extension: turns the relay's generic alert into the request's text |
 | `Shared/` | Compiled into both: identifiers, push parsing and the notification text |
-| `BlitzKVMTests/` | Unit tests (review content, notification text, pairing codes, the session without the network) |
+| `BlitzKVMTests/` | Unit tests (notification text, pairing codes, the session without the network; how requests read is tested in ApprovalKit) |
 
 The protocol itself (keys, rosters, requests, decisions, boxes, the relay's HTTP endpoints) is
 [`apple/ApprovalKit`](../apple/ApprovalKit), a local Swift package both targets link.
@@ -111,5 +111,5 @@ in Settings or the first time a request asks for one.
 
 The Simulator reports a Secure Enclave but refuses to create keys in it, so Debug builds on the Simulator use
 software keys and a software vault (the app shows "Development Keys"). Face ID is asked only when enrolled
-(Features › Face ID). Launch with `-demo` (Debug, Simulator) for a paired JetKVM with two open requests in memory,
-without a network: add `-demo-open 0` (or `1`) to open a review, `-demo-screen devices` or `settings` for a tab.
+(Features › Face ID). Launch with `-demo` (Debug builds; on an iPhone through `xcrun devicectl device process launch … com.fmdlabs.blitzkvm -demo`) for a paired JetKVM with five open requests and an answered one in memory,
+without a network: add `-demo-open 0` to `5` to open a review (sudo, password dialog, 1Password, confirm, unlock, answered), `-demo-screen devices` or `settings` for a tab.

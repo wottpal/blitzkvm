@@ -24,11 +24,12 @@ final class SessionTests: XCTestCase {
         XCTAssertEqual(id, ask.id)
         let r = try XCTUnwrap(session.center.requests.first)
         XCTAssertEqual(r.id, ask.id)
-        let c = ReviewContent(r, broker: session.center.broker(r.brokerID), secretStored: false)
+        let c = ApprovalSummary(r, broker: session.center.broker(r.brokerID), passwordStored: false)
         XCTAssertEqual(c.targetName, "Mac mini")
         XCTAssertEqual(c.brokerName, "Desk JetKVM")
         XCTAssertEqual(c.code, r.verified.code)
         XCTAssertTrue(c.canGrant)
+        XCTAssertEqual(ApprovalSummary.thisDevice, "this iPhone")
 
         // The same push again (the outbox repeats it): still one request.
         session.receive(push: f.userInfo(box: try f.requestBox(ask)))

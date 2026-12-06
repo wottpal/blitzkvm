@@ -102,7 +102,7 @@ final class NotificationTextTests: XCTestCase {
                                        type: "enroll", with: newcomer.presence)
         let text = try XCTUnwrap(try text(f, f.userInfo(box: try f.box(["op": "enrolling", "enroll": try f.json(enroll)]))))
         XCTAssertEqual(text.title, "Desk JetKVM")
-        XCTAssertEqual(text.body, "“Anna's iPhone” asks to pair. Open to review.")
+        XCTAssertEqual(text.body, "“Anna's iPhone” asks to pair. Admit it in BlitzKVM on the Mac that showed the pairing code.")
         XCTAssertNil(text.requestID)
     }
 

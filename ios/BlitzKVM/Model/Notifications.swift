@@ -27,6 +27,17 @@ enum Notifications {
         UNUserNotificationCenter.current().setBadgeCount(count)
     }
 
+    /// A Deny from a notification that didn't reach the relay. Its
+    /// identifier names the request, so a tap opens its review, and pruning
+    /// removes it once the request ends.
+    static func denyFailed(requestID: String, title: String) {
+        let content = UNMutableNotificationContent()
+        content.title = "Not Denied"
+        content.body = "“\(title)” still waits: the denial didn't reach the relay. Open BlitzKVM to answer it."
+        content.sound = .default
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: requestID + ".deny-failed", content: content, trigger: nil))
+    }
+
     /// The request a delivered notification is about.
     private static func requestID(_ n: UNNotification) -> String? {
         if let id = n.request.content.userInfo[AppConfig.requestKey] as? String { return id }

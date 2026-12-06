@@ -7,7 +7,7 @@ struct KindIcon: View {
     var size: CGFloat = 36
 
     var body: some View {
-        Image(systemName: KindInfo.symbol(kind))
+        Image(systemName: ApprovalSummary.symbol(kind))
             .font(.system(size: size * 0.46, weight: .medium))
             .foregroundStyle(.tint)
             .frame(width: size, height: size)
@@ -18,12 +18,13 @@ struct KindIcon: View {
 
 /// "0:42 left", ticking; "Expired" at the end.
 struct TimeLeft: View {
-    let expires: Date
+    /// Unix seconds, as an ask keeps them.
+    let expires: Int64
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
-            let seconds = Int(expires.timeIntervalSince(context.date).rounded(.up))
-            Text(seconds > 0 ? "\(Format.timeLeft(seconds)) left" : "Expired")
+            let seconds = Int64((Double(expires) - context.date.timeIntervalSince1970).rounded(.up))
+            Text(seconds > 0 ? "\(ApprovalSummary.timeLeft(seconds)) left" : "Expired")
                 .monospacedDigit()
                 .foregroundStyle(seconds > 0 && seconds <= 15 ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
         }

@@ -17,11 +17,17 @@ final class RelayTransport: CenterTransport {
 
     /// The broker's relay endpoints; nil without a usable relay URL.
     static func relay(for broker: PairedBroker) -> RelayHTTP? {
-        // https; http only to this device (a relay in development).
-        guard let string = broker.relay, let url = URL(string: string), let host = url.host(),
+        url(broker.relay).map { RelayHTTP(base: $0, brokerID: broker.id) }
+    }
+
+    /// A relay URL this iPhone talks to: https; http only to this device (a
+    /// relay in development). Pairing, the pair sheet and every request use
+    /// this one rule.
+    static func url(_ string: String?) -> URL? {
+        guard let string, let url = URL(string: string), let host = url.host(),
               let scheme = url.scheme?.lowercased(), scheme == "https" || (scheme == "http" && ["localhost", "127.0.0.1"].contains(host))
         else { return nil }
-        return RelayHTTP(base: url, brokerID: broker.id)
+        return url
     }
 
     func send(box: Data, to broker: PairedBroker) {

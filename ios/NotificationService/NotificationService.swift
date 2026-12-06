@@ -35,8 +35,8 @@ final class NotificationService: UNNotificationServiceExtension {
         content.body = text.body
         content.threadIdentifier = text.thread
         if let id = text.requestID { content.userInfo[AppConfig.requestKey] = id }
-        if text.ended {
-            content.categoryIdentifier = "" // nothing left to deny
+        if text.ended || text.requestID == nil {
+            content.categoryIdentifier = "" // nothing (left) to deny
         }
         if text.ended || (text.repeats > 0 && !AppConfig.repeatsNotifications) {
             content.sound = nil

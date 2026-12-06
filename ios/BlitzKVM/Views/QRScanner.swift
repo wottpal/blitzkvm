@@ -68,6 +68,10 @@ final class ScannerController: UIViewController, AVCaptureMetadataOutputObjectsD
     private let session = AVCaptureSession()
     private let queue = DispatchQueue(label: "com.fmdlabs.blitzkvm.scanner")
     private var preview: AVCaptureVideoPreviewLayer?
+    /// Keeps the preview upright: iPhone Duo's inner display runs the app in
+    /// any orientation, whatever it supports.
+    private var rotation: AVCaptureDevice.RotationCoordinator?
+    private var rotationObservation: NSKeyValueObservation?
     private var last: (code: String, at: Date)?
 
     override func viewDidLoad() {
@@ -85,6 +89,13 @@ final class ScannerController: UIViewController, AVCaptureMetadataOutputObjectsD
         layer.videoGravity = .resizeAspectFill
         view.layer.addSublayer(layer)
         preview = layer
+        let coordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: layer)
+        layer.connection?.videoRotationAngle = coordinator.videoRotationAngleForHorizonLevelPreview
+        rotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelPreview, options: .new) { [weak layer] c, _ in
+            let angle = c.videoRotationAngleForHorizonLevelPreview
+            DispatchQueue.main.async { layer?.connection?.videoRotationAngle = angle }
+        }
+        rotation = coordinator
     }
 
     override func viewDidLayoutSubviews() {
