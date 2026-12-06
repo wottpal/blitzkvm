@@ -233,17 +233,6 @@ final class ApprovalsTests: XCTestCase {
                                        passwordStored: false).evidence.last?.value, "400 × ? at ?, ?") // JSON has no NaN or infinity
     }
 
-    func testArgumentsAndTimes() {
-        XCTAssertEqual(ApprovalSummary.abbreviate(["rm", "-rf", "My Files"]), #"rm -rf "My Files""#)
-        XCTAssertNil(ApprovalSummary.abbreviate([]))
-        let long = ApprovalSummary.abbreviate(Array(repeating: "argument", count: 40))!
-        XCTAssertEqual(long.count, 160)
-        XCTAssertTrue(long.hasSuffix("…"))
-        XCTAssertEqual(ApprovalSummary.timeLeft(42), "0:42")
-        XCTAssertEqual(ApprovalSummary.timeLeft(90), "1:30")
-        XCTAssertEqual(ApprovalSummary.timeLeft(-3), "0:00")
-    }
-
     func testOutcomes() {
         func text(_ o: ApprovalOutcome) -> [String?] { [o.title, o.detail] }
         XCTAssertEqual(text(ApprovalOutcome(state: "approved", byName: "Alex's iPhone", byMe: false, note: nil)),
@@ -252,6 +241,8 @@ final class ApprovalsTests: XCTestCase {
         XCTAssertEqual(text(ApprovalOutcome(state: "failed", byName: "Alex's iPhone", byMe: false, note: "no prompt")),
                        ["Handled on Alex's iPhone", "Failed: no prompt"])
         XCTAssertEqual(text(ApprovalOutcome(state: "expired", byName: nil, byMe: false, note: nil)), ["Expired", nil])
+        XCTAssertTrue(ApprovalOutcome(state: "failed", byName: "this Mac", byMe: true, note: "the dialog closed").failed)
+        XCTAssertFalse(ApprovalOutcome(state: "done", byName: "this Mac", byMe: true, note: nil).failed)
     }
 
     // MARK: Remote install

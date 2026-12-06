@@ -196,7 +196,7 @@ The rest of this README is for contributors, human or agent. [`AGENTS.md`](AGENT
 | `pkg/netimpair` | The slow-link model behind `BLITZKVM_IMPAIR`. |
 | `pkg/emulator`, `test/emulator-serve` | A firmware-faithful fake JetKVM (behaves like firmware 0.5.9) and its CLI, so everything can be tested without hardware. |
 | `approval/` | Remote approvals' protocol (`PROTOCOL.md`), a Go module of its own (MIT; the firmware builds it with Go 1.25): `wire` (envelopes, HPKE boxes, rosters, asks, decisions) and `broker` (the broker the firmware and the emulator run). `testdata/vectors.json` pins the protocol for Swift and TypeScript. |
-| `apple/ApprovalKit` | The protocol in Swift for the app, the iOS app and the remote daemon: keys (Secure Enclave), the password vault, the approver's state (`ApprovalCenter`) and its WebSockets. |
+| `apple/ApprovalKit` | The protocol in Swift for the app, the iOS app and the remote daemon: keys (Secure Enclave), the password vault, the approver's state (`ApprovalCenter`) and its WebSockets, and how a request reads on the Mac and the iPhone (`ApprovalSummary`). |
 | `remote/` | What runs on the remote Mac: `blitzkvm-remote` (root daemon, GUI agent, `confirm`), the sudo plugin's PAM shim (C) and the install scripts. |
 | `ios/` | The iPhone app (approver; FMD Labs team). |
 | `relay/` | The relay: a Cloudflare Worker with a Durable Object per JetKVM, APNs pushes; deployed by the owner. |

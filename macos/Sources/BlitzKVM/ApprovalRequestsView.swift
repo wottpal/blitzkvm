@@ -136,7 +136,7 @@ private struct RequestView: View {
                         .accessibilityHidden(true)
                     TimeLeftLabel(expires: s.expires)
                 }
-                Text(Self.question(s))
+                Text(s.question)
                     .font(.title2.weight(.semibold))
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
@@ -147,19 +147,6 @@ private struct RequestView: View {
             answers
         }
         .padding(C.inset)
-    }
-
-    /// What approving does, as a question the buttons answer.
-    private static func question(_ s: ApprovalSummary) -> String {
-        switch s.kind {
-        case Kind.sudo: "Run this with sudo on \(s.targetName)?"
-        case Kind.confirm: "Confirm this on \(s.targetName)?"
-        case Kind.onePassword: "Authorize 1Password on \(s.targetName)?"
-        case Kind.securityAgent:
-            s.password.map { "Type your \($0.name) on \(s.targetName)?" } ?? "Answer the password dialog on \(s.targetName)?"
-        case Kind.unlock: "Unlock \(s.targetName)?"
-        default: "Approve this on \(s.targetName)?"
-        }
     }
 
     @ViewBuilder
@@ -223,14 +210,14 @@ private struct RequestView: View {
         if let shot = request.screen, let image = ScreenImages.image(request) {
             // One height with and without the prompt's window, so the
             // answers are at the same place for every request of a kind.
-            let window = PromptWindow.rect(s, in: image.size)
+            let window = s.promptRect(in: image.size)
             ScreenPicture(image: image, taken: shot.taken, target: s.targetName, prompt: window,
                           promptFact: window == nil ? nil : s.evidence.first { $0.label == ApprovalSummary.dialogFact }?.value,
                           size: CGSize(width: C.inner, height: 200), caption: true)
         }
-        if s.title + "?" != Self.question(s) || s.detail != nil || !shownFacts.isEmpty {
+        if s.title + "?" != s.question || s.detail != nil || !shownFacts.isEmpty {
             VStack(alignment: .leading, spacing: 3) {
-                if s.title + "?" != Self.question(s) {
+                if s.title + "?" != s.question {
                     Text(s.title)
                         .font(.callout.weight(.medium))
                         .textSelection(.enabled)
@@ -246,7 +233,7 @@ private struct RequestView: View {
     /// picture marks it: its numbers are under the large picture.
     private var shownFacts: [ApprovalSummary.Fact] {
         guard typing, let size = ScreenImages.image(request)?.size,
-              PromptWindow.rect(s, in: size) != nil else { return s.evidence }
+              s.promptRect(in: size) != nil else { return s.evidence }
         return s.evidence.filter { $0.label != ApprovalSummary.dialogFact }
     }
 
@@ -560,7 +547,7 @@ private struct Trail: View {
     }
 
     private func chip(_ line: ApprovalSummary.ProcessLine) -> some View {
-        let flagged = line.signer != nil && !line.trusted
+        let flagged = line.flagged
         return HStack(spacing: 4) {
             if flagged {
                 Image(systemName: "exclamationmark.triangle.fill")
@@ -638,17 +625,6 @@ private enum ScreenImages {
 
 /// The window of the prompt in the picture, where the remote computer
 /// measured it and the picture shows the display it measured on.
-private enum PromptWindow {
-    static func rect(_ s: ApprovalSummary, in picture: CGSize) -> CGRect? {
-        guard let window = s.promptWindow, let display = s.display, window.width >= 20, window.height >= 20,
-              abs(picture.width / picture.height - display.width / display.height) < 0.03 else { return nil }
-        let k = picture.width / display.width
-        let rect = CGRect(x: window.minX * k, y: window.minY * k, width: window.width * k, height: window.height * k)
-            .intersection(CGRect(origin: .zero, size: picture))
-        return rect.isNull || rect.width < 20 || rect.height < 20 ? nil : rect
-    }
-}
-
 /// The remote screen as the JetKVM saw it when the request came in, close
 /// on the prompt's window when the remote computer measured it. A click
 /// shows the whole screen larger.
