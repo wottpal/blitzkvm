@@ -2,7 +2,7 @@ module github.com/wottpal/blitzkvm
 
 go 1.26.2
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	github.com/Azunyan1111/openh264-go v0.2.0
