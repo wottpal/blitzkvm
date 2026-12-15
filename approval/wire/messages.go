@@ -124,12 +124,15 @@ func (a *Ask) Check(now time.Time) error {
 		return errors.New("ask nonce")
 	case a.Title == "" || len(a.Title) > maxText || len(a.Detail) > maxText:
 		return errors.New("ask text")
-	case a.Issued <= 0 || a.Issued > maxTime || a.Expires <= a.Issued || a.Expires-a.Issued > int64(MaxAskLifetime/time.Second):
+	case a.Issued <= 0 || a.Issued >= maxTime || a.Expires <= a.Issued || a.Expires-a.Issued > int64(MaxAskLifetime/time.Second):
 		return errors.New("ask lifetime")
 	case a.Requester != nil && len(a.Requester.Chain) > maxChain:
 		return errors.New("ask chain too long")
 	case (a.Kind == KindUnlock) != (a.RequestedBy != ""):
 		return errors.New("an unlock ask names who requested it, and only it")
+	}
+	if !now.IsZero() && a.Issued > now.Add(ClockSkew).Unix() {
+		return errors.New("ask from the future")
 	}
 	if !now.IsZero() && now.Unix() >= a.Expires {
 		return ErrExpired

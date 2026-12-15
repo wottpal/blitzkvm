@@ -338,6 +338,50 @@ func isRequest(id string) func(map[string]any) bool {
 	}
 }
 
+func TestPhoneGetsCorrectionAfterApproval(t *testing.T) {
+	for _, reason := range []string{"failed", "timeout", "disconnect"} {
+		t.Run(reason, func(t *testing.T) {
+			h, relay := newRelayHarness(t)
+			mac := h.connectApprover(h.mac)
+			d, err := h.connectDaemon(h.target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id, _ := d.ask(h.target, wire.KindSecurityAgent, wire.SecretMac, false)
+			req := envFrom(t, d.read()["request"])
+			mac.next("request")
+			mac.decide(req, wire.Approve, h.mac.presence, "pw")
+			d.read()
+			relay.wait("approval", h.phone, isStatus(id, "approved"))
+			state := "failed"
+			switch reason {
+			case "failed":
+				d.send(map[string]any{"op": "done", "id": id, "ok": false})
+			case "timeout":
+				h.offset.Store(int64(stepWindow + time.Second))
+				h.b.expire()
+			case "disconnect":
+				state = "cancelled"
+				d.conn.Close()
+			}
+			match := isStatus(id, state)
+			relay.wait("correction", h.phone, match)
+			relay.mu.Lock()
+			defer relay.mu.Unlock()
+			for _, s := range relay.sends {
+				if s.to == h.phone.id && match(s.msg) {
+					if s.push["quiet"] != true || s.push["collapse"] != id+".end" {
+						t.Errorf("missing quiet replacement: %v", s.push)
+					}
+					if state == "cancelled" && s.msg["note"] != "the target disconnected" {
+						t.Error("disconnect looks like a withdrawal")
+					}
+				}
+			}
+		})
+	}
+}
+
 func isStatus(id, state string) func(map[string]any) bool {
 	return func(m map[string]any) bool { return m["op"] == "status" && m["id"] == id && m["state"] == state }
 }

@@ -733,14 +733,12 @@ func (b *Broker) expire() {
 	b.applyHold()
 	b.trace(lines...)
 	for _, e := range expired {
-		// Only an expiry leaves pending here; a typing ask that got no
-		// steps was approved, and its notification replaced then.
 		msg := map[string]any{"op": "status", "id": e.id, "state": e.state}
 		if e.note != "" {
 			msg["note"] = e.note
 		}
 		e.p.notify.Lock()
-		b.status(e.id, msg, e.state == "expired")
+		b.status(e.id, msg)
 		e.p.notify.Unlock()
 	}
 }
@@ -907,10 +905,9 @@ func (b *Broker) deliver(approverID string, msg any, p *push, both bool) route {
 	return via
 }
 
-// status tells every approver how request id went. When it just left
-// pending, iPhones also get a quiet push that replaces its notification
-// (approved elsewhere, denied, expired, withdrawn): nothing keeps asking.
-func (b *Broker) status(id string, msg map[string]any, leftPending bool) {
+// A quiet push replaces the request, then corrects an approval if the
+// action failed or was cancelled. Only "done" confirms the previous push.
+func (b *Broker) status(id string, msg map[string]any) {
 	b.mu.Lock()
 	var approvers []wire.Approver
 	if b.roster != nil {
@@ -919,7 +916,7 @@ func (b *Broker) status(id string, msg map[string]any, leftPending bool) {
 	b.mu.Unlock()
 	for _, a := range approvers {
 		var p *push
-		if leftPending && a.Platform == "ios" {
+		if msg["state"] != "done" && a.Platform == "ios" {
 			p = &push{collapse: id + ".end", quiet: true}
 		}
 		b.deliver(a.ID, msg, p, false)

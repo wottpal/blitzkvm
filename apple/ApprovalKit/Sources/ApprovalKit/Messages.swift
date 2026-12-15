@@ -17,6 +17,7 @@ public enum Limits {
     public static let maxAskLifetime: Int64 = 120
     public static let maxText = 2048 // bytes of an ask's title or detail
     public static let maxChain = 8
+    public static let maxApprovers = 64
     public static let clockSkew: Int64 = 60
     public static let grantMinutes = 10
 }
@@ -44,17 +45,27 @@ public struct Roster: Codable, Hashable, Sendable {
     public func isOwner(_ id: String) -> Bool { owners.contains(id) }
 
     public func check() throws {
+        func checkKey(_ key: B64Data) throws {
+            guard (try? P256.Signing.PublicKey(x963Representation: key.data)) != nil else { throw WireError.key }
+        }
         guard v == 1, seq > 0 else { throw WireError.roster("version or seq") }
+        guard approvers.count <= Limits.maxApprovers else { throw WireError.roster("too many approvers") }
         guard broker.id == Wire.kid(broker.key.data) else { throw WireError.roster("broker id") }
+        try checkKey(broker.key)
+        try checkKey(broker.seal)
         guard !owners.isEmpty else { throw WireError.roster("no owners") }
         var seen = Set<String>()
         for a in approvers {
+            try checkKey(a.presence)
+            try checkKey(a.transport)
+            try checkKey(a.seal)
             guard a.id == Wire.kid(a.presence.data), seen.insert(a.id).inserted,
                   a.platform == "ios" || a.platform == "macos" else { throw WireError.roster("approver \(a.name)") }
         }
         guard owners.allSatisfy(seen.contains) else { throw WireError.roster("owner isn't an approver") }
         var targetIDs = Set<String>()
         for t in targets {
+            try checkKey(t.key)
             guard t.id == Wire.kid(t.key.data), targetIDs.insert(t.id).inserted else { throw WireError.roster("target \(t.name)") }
         }
     }

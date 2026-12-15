@@ -157,7 +157,8 @@ are dropped, so nothing lands between the steps or between the characters of a s
   target's key map (the active input source's strokes per character); once per request. Each character has one or two
   strokes (a dead key, then its base), each a character key (`0x04`–`0x27`, `0x2C`–`0x38`, `0x64`) with Shift
   (`0x02`, `0x20`) and Option (`0x04`, `0x40`) at most. The broker refuses a map that breaks this, or a secret with a
-  character the map lacks, before typing anything. Its `stepped` carries `"typed": n`, the characters it typed (also
+  character the map lacks, before typing anything. Even a rejected map consumes the secret so the target cannot
+  test several maps against it. Its `stepped` carries `"typed": n`, the characters it typed (also
   after an abort or a failure), so the daemon erases exactly those. `typed` is the only place the broker says how far
   it got: the `error` of a secret or erase step is a fixed text without a count (`typing stopped`, `the keyboard
   failed while typing`, or a reason found before the first character), and the daemon must not put `typed` in its
@@ -282,7 +283,9 @@ no roster of its own and sees only boxes.
   `{"op":"pairing","hash":b64,"expires":n}` (a live pairing, by its hash: the relay takes enrollments only for these),
   and `{"op":"send","to":id,"box":b64,"push":{"collapse":id,"quiet":true}}` (deliver to the approver: its relay
   WebSocket if one is open, else queue it for 2 minutes, and push to its phones only when `push` is present;
-  `quiet` asks for a push without sound). Relay → broker: `{"op":"from","from":id,"box":b64}`. The broker sends the
+  `quiet` asks for a push without sound). For a repeat the broker sets `push.repeat` to `true` so the relay counts
+  it against the repeat budget. The encrypted request carries the repeat number separately.
+  Relay → broker: `{"op":"from","from":id,"box":b64}`. The broker sends the
   allow list and its live pairings again on every connection; an approver it drops from the allow list loses its
   queued boxes, its phones' tokens and its socket.
 - What the broker pushes, to the roster's iPhones (`platform` `ios`): a request when it arrives (collapse id = the
@@ -290,7 +293,9 @@ no roster of its own and sees only boxes.
   or 20 s (other kinds) while it's pending and more than 5 s from expiring, each as `{"op":"request",…,"repeat":n}`
   under the collapse id `<id>.<n>` (a notification of its own: iOS doesn't promise to alert again for a replaced
   one), and once it leaves pending the status, quiet, under `<id>.end`, which replaces the request's notification.
-  Status and roster updates otherwise carry no push.
+  If the action later fails or is cancelled, another quiet push with the same collapse id corrects the approval.
+  A cancellation with an empty or absent `note` means the target withdrew the request. A disconnect carries a note.
+  Success (`done`) and roster updates carry no push.
 - `GET /v1/b/{broker}/approver/{id}` (WebSocket, for Macs): hello/auth as above with `"role":"approver"` signed by
   that approver's transport key. Approver → relay `{"op":"box","box":b64}`; relay → approver the broker's boxes as
   `{"op":"box","box":b64}`.
@@ -317,7 +322,7 @@ no roster of its own and sees only boxes.
 - Push: an APNs alert (`mutable-content`, `interruption-level` `time-sensitive`, category `APPROVAL`, sound,
   `apns-collapse-id`; a quiet one `interruption-level` `passive`, no sound, no category), with
   `{"bka":{"b":broker,"x":box}}` when the box fits (3.5 KB), else without `x` (the app fetches its outbox). At most
-  360 pushes an hour per broker, of which 300 repeats, and 2000 a day per device token (a request takes up to 7 per
+  360 pushes an hour per broker, of which 300 repeats, and 2000 a day per device token (a request with a correction takes up to 8 per
   iPhone). A device token gets at most 12 alerting pushes a minute and 120 an hour; beyond those a push still comes,
   quietly.
 - Messages: 64 KiB each, 192 KiB on the broker's socket (a box with a screen).

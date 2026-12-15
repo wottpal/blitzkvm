@@ -353,6 +353,7 @@ public final class ApprovalCenter: ObservableObject {
                         presence: EnvelopeSigner) throws -> Envelope {
         let roster = Roster(seq: 1, issued: now(), broker: broker, relay: relay, owners: [keys.id],
                             approvers: [me], targets: [])
+        try roster.check()
         let env = try Envelope.sign(roster, type: "roster", with: presence)
         upsert(PairedBroker(broker: broker, name: name, relay: relay, direct: direct, ownerHint: keys.id, roster: env))
         return env

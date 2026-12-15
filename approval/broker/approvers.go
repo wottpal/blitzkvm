@@ -530,7 +530,7 @@ func (b *Broker) decide(from string, env *wire.Envelope) {
 	b.auditMu.Unlock()
 	// Everyone hears of it (iPhones with the push that ends it), also when
 	// the target can't be told.
-	b.status(id, map[string]any{"op": "status", "id": id, "state": state, "by": d.Approver}, true)
+	b.status(id, map[string]any{"op": "status", "id": id, "state": state, "by": d.Approver})
 	p.notify.Unlock()
 	if !told {
 		if state == "approved" {

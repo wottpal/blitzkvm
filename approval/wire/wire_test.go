@@ -211,6 +211,17 @@ func (f *fixture) request(t *testing.T, ask *Envelope, seal *SealKey) *Envelope 
 	return env
 }
 
+func TestAskClockSkew(t *testing.T) {
+	var a Ask
+	if err := newFixture(t).ask(t, KindSudo, SecretNone, false).Peek(&a); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(a.Issued, 0).Add(-ClockSkew)
+	if a.Check(time.Time{}) != nil || a.Check(now) != nil || a.Check(now.Add(-time.Second)) == nil {
+		t.Fatal("only a clock more than a minute behind should reject this ask")
+	}
+}
+
 func TestDecisionChecks(t *testing.T) {
 	f := newFixture(t)
 	reqSeal := mustSeal(t)

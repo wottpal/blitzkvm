@@ -23,8 +23,7 @@ export const MAX_SOCKETS = 1 + MAX_APPROVERS + MAX_PENDING_SOCKETS;
 
 export const HOUR = 3600;
 export const DAY = 24 * HOUR;
-// A request takes up to 7 pushes per iPhone: the first, 5 repeats until it's
-// answered, and the quiet one that ends it.
+// The first push, up to 5 repeats, a quiet outcome and a possible correction.
 export const PUSHES_PER_HOUR = 360; // per broker
 // Repeats stop at this many of the hour's pushes: the rest is for first
 // pushes and the quiet ones that end requests.

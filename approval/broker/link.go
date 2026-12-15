@@ -472,7 +472,7 @@ func (b *Broker) end(id, target, state, note string, self bool) {
 		b.mu.Unlock()
 		b.trace(line)
 		p.notify.Lock()
-		b.status(id, map[string]any{"op": "status", "id": id, "state": "failed", "note": note}, false)
+		b.status(id, map[string]any{"op": "status", "id": id, "state": "failed", "note": note})
 		p.notify.Unlock()
 		return
 	case p.state != "pending" && p.state != "approved":
@@ -486,7 +486,6 @@ func (b *Broker) end(id, target, state, note string, self bool) {
 	if state == "done" && p.state != "approved" {
 		state = "failed"
 	}
-	leftPending := p.state == "pending"
 	p.state, p.ended, p.selfDone = state, b.cfg.Now(), self && state == "done"
 	wipe(p.secret)
 	p.secret = nil
@@ -496,7 +495,7 @@ func (b *Broker) end(id, target, state, note string, self bool) {
 	b.applyHold()
 	b.trace(line)
 	p.notify.Lock() // after the decision's status, when that is still going out
-	b.status(id, map[string]any{"op": "status", "id": id, "state": state, "note": note}, leftPending)
+	b.status(id, map[string]any{"op": "status", "id": id, "state": state, "note": note})
 	p.notify.Unlock()
 }
 
@@ -636,6 +635,7 @@ func (b *Broker) step(ctx context.Context, target, id string, s *wire.Step) (int
 			b.mu.Unlock()
 			return 0, errors.New("the approval carries no secret")
 		}
+		// Consume even on a bad map. A retry could probe the secret's characters.
 		secret, p.secret, p.secretSet = p.secret, nil, true
 	}
 	// Abortable from here on, also while it waits for another step.

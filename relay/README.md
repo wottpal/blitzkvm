@@ -24,7 +24,7 @@ Errors are 4xx with `{"error":"…"}` (503 when the object has too many sockets)
 Limits:
 - Size: 64 KiB per message or request body (192 KiB on the broker's socket, whose boxes may carry a screen; 8 KiB for `enroll`); queued boxes, the newest kept, at most 64 per recipient and sender, 1 MiB per recipient and 8 MiB per broker; 64 approvers; 4 APNs tokens per approver (the newest).
 - Sockets: 16 waiting to authenticate and 81 in all per broker.
-- Pushes: 360 an hour per broker (one per `send` that pushes), of which 300 repeats; 2000 a day per device token; per device token 12 alerting pushes a minute and 120 an hour, beyond which pushes arrive quietly. A request takes up to 7 pushes per iPhone: the first, 5 repeats, and the quiet one that ends it.
+- The relay allows 360 pushes an hour per broker (one per `send` that pushes), including up to 300 repeats. Each device token gets up to 2000 pushes a day. After 12 alerts a minute or 120 an hour, pushes arrive quietly. A request normally takes up to 7 pushes per iPhone. A quiet correction can follow if the approved action fails or is cancelled.
 - To the broker: 60 boxes a minute per approver.
 - Enrollments: 3 per pairing, 30 an hour per broker and 5 per client (IPv4 address or IPv6 /64, stored hashed with a per-broker salt).
 

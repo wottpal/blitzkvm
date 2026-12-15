@@ -553,6 +553,12 @@ func TestUnmappedSecretTypesNothing(t *testing.T) {
 	if r := d.read(); r["ok"] != false {
 		t.Fatalf("partial secret typed: %v", r)
 	}
+	// A second map must not let the target probe which characters occur.
+	d.send(map[string]any{"op": "step", "id": id, "seq": 2,
+		"step": wire.Step{Secret: &wire.KeyMap{Map: map[string][]wire.Stroke{"a": {{4, 0}}, "é": {{8, 0}}}}}})
+	if r := d.read(); r["ok"] != false {
+		t.Fatalf("reused a secret after a rejected map: %v", r)
+	}
 	if len(h.hid.strokes) != 0 {
 		t.Fatalf("typed %v", h.hid.strokes)
 	}

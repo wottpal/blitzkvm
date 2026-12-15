@@ -31,6 +31,26 @@ final class CenterTests: XCTestCase {
         try Box.seal(JSONSerialization.data(withJSONObject: message), to: keys.seal.publicKey)
     }
 
+    func testRosterChecksAllKeysAndApproverLimit() throws {
+        let members = (0...64).map { keys().approver(name: "Mac \($0)", platform: "macos") }
+        var roster = Roster(seq: 1, issued: 1, broker: brokerInfo, owners: [members[0].id],
+                            approvers: Array(members.prefix(64)), targets: [Target(name: "Mac", key: target.publicKey)])
+        try roster.check()
+        roster.approvers.append(members[64])
+        XCTAssertThrowsError(try roster.check())
+        roster.approvers.removeLast()
+        // A matching key ID alone cannot establish that the point is on P-256.
+        let invalid = Data([4]) + Data(repeating: 0, count: 64)
+        roster.targets = [Target(name: "Mac", key: invalid)]
+        XCTAssertThrowsError(try roster.check())
+        roster.targets = []
+        roster.approvers[1].transport = B64Data(invalid)
+        XCTAssertThrowsError(try roster.check())
+        roster.approvers[1] = members[1]
+        roster.broker.seal = B64Data(invalid)
+        XCTAssertThrowsError(try roster.check())
+    }
+
     func testOwnerPairsAPhoneAndBothApprove() throws {
         let macKeys = keys(), phoneKeys = keys()
         let mac = ApprovalCenter(keys: macKeys, name: "Mac", platform: "macos", file: nil)
