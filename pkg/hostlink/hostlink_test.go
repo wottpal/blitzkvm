@@ -21,6 +21,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/wottpal/blitzkvm/pkg/client"
+	"github.com/wottpal/blitzkvm/pkg/emulator"
 	"github.com/wottpal/blitzkvm/pkg/input"
 )
 
@@ -227,7 +229,7 @@ func newFakeMac(t *testing.T, userKey ssh.PublicKey) *fakeMac {
 func (m *fakeMac) serve(t *testing.T, conn net.Conn) {
 	config := &ssh.ServerConfig{
 		PublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
-			if meta.User() == "zoma" && string(key.Marshal()) == string(m.userKey.Marshal()) {
+			if meta.User() == "tester" && string(key.Marshal()) == string(m.userKey.Marshal()) {
 				return nil, nil
 			}
 			return nil, errors.New("no")
@@ -300,9 +302,66 @@ func connectPair(t *testing.T, mac *fakeMac, login Login) (*ssh.Client, string, 
 }
 
 func TestClipboardSessionBothWays(t *testing.T) {
+	t.Run("TCP", func(t *testing.T) { testClipboard(t, connectPair) })
+	t.Run("WebRTC", func(t *testing.T) { testClipboard(t, connectOverHostLink) })
+}
+
+func connectOverHostLink(t *testing.T, mac *fakeMac, login Login) (*ssh.Client, string, error) {
+	t.Helper()
+	srv, err := emulator.NewServer(emulator.Config{
+		ListenAddr: "127.0.0.1:0", ICELoopbackOnly: true, AuthMode: emulator.AuthModeNoPassword,
+		HostSSH: func(conn net.Conn) { mac.serve(t, conn) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- srv.ListenAndServe(t.Context()) }()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	for srv.BaseURL() == "" {
+		select {
+		case err := <-done:
+			t.Fatalf("emulator stopped: %v", err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	t.Cleanup(func() { <-done })
+	c, err := client.New(client.Config{BaseURL: srv.BaseURL(), ICELoopbackOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	if err := c.Connect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.WaitForHID(ctx); err != nil || !c.HasFirmwareFeature(ctx, client.FeatureHostLink) {
+		t.Fatalf("host link unavailable: %v", err)
+	}
+	for _, enabled := range []bool{false, true} {
+		if err := c.Call(ctx, "setHostLinkState", map[string]bool{"enabled": enabled}, nil); err != nil {
+			t.Fatal(err)
+		}
+		var state struct{ Enabled, Running, SSH bool }
+		if err := c.Call(ctx, "getHostLinkState", map[string]bool{"probe": true}, &state); err != nil ||
+			state.Enabled != enabled || state.Running != enabled || state.SSH != enabled {
+			t.Fatalf("enabled=%t: %+v, %v", enabled, state, err)
+		}
+	}
+	conn, err := c.DialHostSSH(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	login.HostKey = strings.TrimSpace(string(ssh.MarshalAuthorizedKey(mac.hostKey.PublicKey())))
+	return Connect(ctx, conn, login)
+}
+
+func testClipboard(t *testing.T, connect func(*testing.T, *fakeMac, Login) (*ssh.Client, string, error)) {
 	signer, private, _ := newKey(t)
 	mac := newFakeMac(t, signer.PublicKey())
-	client, hostKey, err := connectPair(t, mac, Login{User: "zoma", PrivateKey: private})
+	client, hostKey, err := connect(t, mac, Login{User: "tester", PrivateKey: private})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -372,13 +431,13 @@ func TestConnectRefusesAChangedHostKey(t *testing.T) {
 	mac := newFakeMac(t, signer.PublicKey())
 	other, _, _ := newKey(t)
 	pinned := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(other.PublicKey())))
-	_, _, err := connectPair(t, mac, Login{User: "zoma", PrivateKey: private, HostKey: pinned})
+	_, _, err := connectPair(t, mac, Login{User: "tester", PrivateKey: private, HostKey: pinned})
 	if !errors.Is(err, ErrHostKeyChanged) {
 		t.Fatalf("err %v, want ErrHostKeyChanged", err)
 	}
 
 	right := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(mac.hostKey.PublicKey())))
-	client, _, err := connectPair(t, mac, Login{User: "zoma", PrivateKey: private, HostKey: right})
+	client, _, err := connectPair(t, mac, Login{User: "tester", PrivateKey: private, HostKey: right})
 	if err != nil {
 		t.Fatalf("pinned key refused: %v", err)
 	}
@@ -389,7 +448,7 @@ func TestConnectReportsARefusedKey(t *testing.T) {
 	signer, _, _ := newKey(t)
 	mac := newFakeMac(t, signer.PublicKey())
 	_, otherPrivate, _ := newKey(t)
-	_, _, err := connectPair(t, mac, Login{User: "zoma", PrivateKey: otherPrivate})
+	_, _, err := connectPair(t, mac, Login{User: "tester", PrivateKey: otherPrivate})
 	if !errors.Is(err, ErrKeyRefused) {
 		t.Fatalf("err %v, want ErrKeyRefused", err)
 	}

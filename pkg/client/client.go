@@ -1795,6 +1795,8 @@ const (
 
 // probeFirmwareFeatures asks which protocol additions the firmware has (the
 // fork's getFirmwareFeatures; stock firmware has no such method).
+// The offer already negotiated audio and sent any STUN URLs before RPC
+// was possible. Device Settings checks browserAccess in the Mac app.
 func (c *Client) probeFirmwareFeatures() {
 	defer close(c.featuresProbed)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

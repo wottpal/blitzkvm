@@ -25,6 +25,7 @@ import (
 	"github.com/wottpal/blitzkvm/approval/broker"
 
 	"github.com/wottpal/blitzkvm/pkg/client"
+	"github.com/wottpal/blitzkvm/pkg/internal/hoststream"
 	"github.com/wottpal/blitzkvm/pkg/logging"
 	"github.com/wottpal/blitzkvm/pkg/protocol/jsonrpc"
 	"github.com/wottpal/blitzkvm/pkg/protocol/signaling"
@@ -126,6 +127,9 @@ type Config struct {
 	// it, and while it is off every request from a web browser (Origin,
 	// Sec-Fetch-Site or a Mozilla User-Agent) gets a 403.
 	BrowserAccess bool
+	// HostSSH models D17 with an in-process SSH server. The link starts
+	// disabled. No listener or address on the test machine is exposed.
+	HostSSH func(net.Conn)
 	// FramePacing models fork firmware D18 (implies EncoderPatch):
 	// getFirmwareFeatures lists framePacing, and setVideoEncoderParams'
 	// paceKbps leaves source frames out while the coded bytes run more than
@@ -264,6 +268,7 @@ type Server struct {
 	// approvals is D20's broker, approvalsLink its host-link listener.
 	approvals     *broker.Broker
 	approvalsLink net.Listener
+	hostLinkOff   chan struct{} // nil while off, closed on disable
 }
 
 type storedFile struct {
@@ -1476,6 +1481,35 @@ func (sess *session) attachDataChannel(dc *webrtc.DataChannel) {
 	sess.mu.Unlock()
 
 	switch dc.Label() {
+	case hoststream.Label:
+		s.mu.Lock()
+		off := s.hostLinkOff
+		s.mu.Unlock()
+		conn := hoststream.New(dc)
+		go func() {
+			defer conn.Close()
+			select {
+			case <-conn.Opened():
+			case <-conn.Closed():
+				return
+			case <-sess.ctx.Done():
+				return
+			}
+			if off == nil {
+				return
+			}
+			done := make(chan struct{})
+			go func() {
+				s.cfg.HostSSH(conn)
+				close(done)
+			}()
+			select {
+			case <-off:
+			case <-done:
+			case <-conn.Closed():
+			case <-sess.ctx.Done():
+			}
+		}()
 	case "rpc":
 		sess.mu.Lock()
 		sess.rpc = dc

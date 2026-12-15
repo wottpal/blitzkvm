@@ -89,6 +89,13 @@ func receiveAudio(t *testing.T, cfg Config, d time.Duration) []client.AudioPacke
 	if err := c.Connect(ctx); err != nil {
 		t.Fatal(err)
 	}
+	// Audio is negotiated in the offer. Only afterwards can the client
+	// learn whether the firmware advertises D14.
+	probe, stop := context.WithTimeout(ctx, 5*time.Second)
+	defer stop()
+	if got := c.HasFirmwareFeature(probe, client.FeatureOpusAudio); got != cfg.OpusAudio {
+		t.Fatalf("opusAudio = %t, want %t", got, cfg.OpusAudio)
+	}
 	time.Sleep(d)
 	mu.Lock()
 	defer mu.Unlock()

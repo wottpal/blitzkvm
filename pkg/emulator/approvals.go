@@ -217,6 +217,9 @@ func (s *Server) setApprovalsEnabled(raw any) (broker.State, error) {
 		err := s.approvals.Disable()
 		return s.approvals.State(), err
 	}
+	if s.cfg.HostSSH != nil && s.hostLinkOff == nil {
+		return broker.State{}, errors.New("turn the host link on first: approvals reach the computer through it")
+	}
 	var env wire.Envelope
 	if err := json.Unmarshal(params.Roster, &env); err != nil {
 		return broker.State{}, errors.New("missing roster")

@@ -477,6 +477,33 @@ func (sess *session) dispatchRPC(req jsonrpc.Request, urlCheck *mountURLInfo) (r
 		}
 		st.DeveloperMode = params.Enabled
 		return ok(nil), nil
+	case "getHostLinkState", "setHostLinkState":
+		if srv.cfg.HostSSH == nil {
+			return notFound(), nil
+		}
+		params, _ := req.Params.(map[string]any)
+		if req.Method == "setHostLinkState" {
+			enabled, okParam := params["enabled"].(bool)
+			if !okParam {
+				return invalid("missing enabled"), nil
+			}
+			if !enabled && srv.approvals != nil && srv.approvals.Enabled() {
+				return failed("remote approvals use the host link: turn them off first"), nil
+			}
+			if enabled && srv.hostLinkOff == nil {
+				srv.hostLinkOff = make(chan struct{})
+			} else if !enabled && srv.hostLinkOff != nil {
+				close(srv.hostLinkOff)
+				srv.hostLinkOff = nil
+			}
+			return ok(nil), nil
+		}
+		on := srv.hostLinkOff != nil
+		state := map[string]any{"enabled": on, "running": on, "ssh": on && params["probe"] == true}
+		if on {
+			state["deviceAddress"], state["hostAddress"] = "fe80::1", "fe80::2"
+		}
+		return ok(state), nil
 	case "getBrowserAccessState":
 		if !srv.cfg.BrowserAccess {
 			return notFound(), nil
@@ -675,6 +702,9 @@ func (sess *session) dispatchRPC(req jsonrpc.Request, urlCheck *mountURLInfo) (r
 		}
 		if srv.cfg.BrowserAccess {
 			features = append(features, client.FeatureBrowserAccess)
+		}
+		if srv.cfg.HostSSH != nil {
+			features = append(features, client.FeatureHostLink)
 		}
 		if srv.cfg.FramePacing {
 			features = append(features, client.FeatureFramePacing)
