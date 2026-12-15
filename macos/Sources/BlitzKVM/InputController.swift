@@ -73,20 +73,23 @@ final class InputController {
 
     // MARK: Capture
 
+    private let access: AccessibilityAccess
+    private(set) var needsAccessibility = false
+
+    init(access: AccessibilityAccess = .system) {
+        self.access = access
+    }
+
     func setCaptured(_ on: Bool) {
         guard on != captured, !(on && viewOnly) else { return }
         captured = on
         if !on {
+            needsAccessibility = false
             keptControlAt = nil
             releaseAll()
             removeEventTap()
         } else {
-            if !Self.accessibilityTrusted(prompt: false) && !UserDefaults.standard.bool(forKey: Self.askedForAccessibilityKey) {
-                // Ask once; afterwards the hint and the Device menu say how.
-                UserDefaults.standard.set(true, forKey: Self.askedForAccessibilityKey)
-                _ = Self.accessibilityTrusted(prompt: true)
-            }
-            ensureEventTap()
+            ensureEventTap(onCapture: true)
         }
         onCaptureChange?(on)
     }
@@ -115,22 +118,20 @@ final class InputController {
     /// Event Input: the event tap receives nothing then.
     var secureInputActive: Bool { IsSecureEventInputEnabled() }
 
-    var eventTapActive: Bool { eventTap != nil && CGEvent.tapIsEnabled(tap: eventTap!) }
-
-    /// The system prompt for Accessibility was shown once (it shows only once).
-    static let askedForAccessibilityKey = "askedForAccessibility"
-
-    static func accessibilityTrusted(prompt: Bool) -> Bool {
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: prompt] as CFDictionary
-        return AXIsProcessTrustedWithOptions(options)
-    }
+    var eventTapActive: Bool { eventTap.map { CFMachPortIsValid($0) && CGEvent.tapIsEnabled(tap: $0) } ?? false }
 
     /// Installs the system-shortcut tap while captured, as soon as
     /// Accessibility is granted (called again every second, so a grant takes
     /// effect without re-capturing).
-    func ensureEventTap() {
-        guard captured, eventTap == nil else { return }
-        guard Self.accessibilityTrusted(prompt: false) else {
+    func ensureEventTap(onCapture: Bool = false) {
+        guard captured else { return }
+        needsAccessibility = !(onCapture ? access.request(onCapture: true) : access.trusted)
+        if !needsAccessibility && eventTapActive { return }
+        if eventTap != nil {
+            releaseAll()
+            removeEventTap()
+        }
+        guard !needsAccessibility else {
             logTapState("off: Accessibility not granted")
             return
         }
@@ -185,7 +186,7 @@ final class InputController {
     }
 
     /// `posted`: the call comes from the tap behind the other apps' taps.
-    fileprivate func handleTap(type: CGEventType, event: CGEvent, posted: Bool) -> Unmanaged<CGEvent>? {
+    func handleTap(type: CGEventType, event: CGEvent, posted: Bool, active: Bool = NSApp.isActive) -> Unmanaged<CGEvent>? {
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             // Keep the callback trivial and re-enable when macOS disables it.
@@ -194,7 +195,7 @@ final class InputController {
         default:
             break
         }
-        guard captured, NSApp.isActive else { return Unmanaged.passUnretained(event) }
+        guard captured, active else { return Unmanaged.passUnretained(event) }
         let fromApp = Self.isFromOtherApp(event)
         guard Self.tapHandles(posted: posted, fromApp: fromApp, hasPostedTap: postedTap != nil) else {
             return Unmanaged.passUnretained(event)

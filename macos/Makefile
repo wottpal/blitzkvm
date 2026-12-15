@@ -18,14 +18,15 @@
 #   make notarize   notarize (Xcode account) and staple, for use on other Macs
 #   make release NOTES=notes.md   notarize HEAD and publish it for the updater
 #
-# Signing: the keychain's first "Developer ID Application" identity, with the
-# hardened runtime and a secure timestamp (both required for notarization).
-# A stable identity keeps Accessibility and Local Network grants across
-# rebuilds. Ad-hoc ("-") when there is none; override with SIGN_IDENTITY=...
+# Prefer the installed app's team when the keychain has several Developer
+# IDs. Switching teams invalidates Accessibility even with the same bundle ID.
+# Ad-hoc ("-") when there is none. Override with SIGN_IDENTITY=...
 
 DEVELOPER_DIR ?= $(shell test -d /Applications/Xcode.app && echo /Applications/Xcode.app/Contents/Developer || xcode-select -p)
 export DEVELOPER_DIR
-DEVELOPER_ID := $(shell security find-identity -v -p codesigning 2>/dev/null | sed -n 's/^.*"\(Developer ID Application: .*\)"$$/\1/p' | head -n 1)
+INSTALLED_TEAM := $(shell codesign -dv /Applications/BlitzKVM.app 2>&1 | sed -n 's/^TeamIdentifier=\([A-Z0-9]\{10\}\)$$/\1/p')
+DEVELOPER_ID := $(shell security find-identity -v -p codesigning 2>/dev/null | sed -n 's/^.*"\(Developer ID Application: .*\)"$$/\1/p' | \
+    awk -v team="$(INSTALLED_TEAM)" 'NR == 1 { chosen = $$0 } team && index($$0, "(" team ")") { chosen = $$0; exit } END { print chosen }')
 SIGN_IDENTITY ?= $(if $(DEVELOPER_ID),$(DEVELOPER_ID),-)
 SIGN_FLAGS ?= $(if $(filter -,$(SIGN_IDENTITY)),,--options runtime --timestamp)
 # The signing identity's team, for notarization.
@@ -123,6 +124,8 @@ selftest: app
 	test $$status -eq 0 || exit $$status; \
 	grep -q '"Type":"hidrpc.Keypress","Data":"{Key:4 Press:true}"' build/emulator-inputs.jsonl || { echo "key A not received"; exit 1; }; \
 	grep -q '"Data":"{Key:225 Press:true}"' build/emulator-inputs.jsonl || { echo "Shift not received"; exit 1; }; \
+	keys=$$(sed -n 's/.*"Data":"{Key:\([0-9]*\) Press:\([tf]\)[a-z]*}".*/\1\2/p' build/emulator-inputs.jsonl | paste -sd ' ' -); \
+	case "$$keys" in *"227t 43t 43f 225t 43t 43f 225f 227f"*) ;; *) echo "expected ⌘Tab and ⇧⌘Tab, received $$keys"; exit 1;; esac; \
 	grep -q '"Type":"hidrpc.Pointer","Data":"{X:16384 Y:16384 Buttons:1}"' build/emulator-inputs.jsonl || { echo "click not received"; exit 1; }; \
 	test "$$(grep -Ec '"Type":"(rpc.wheelReport|hidrpc.Wheel)"' build/emulator-inputs.jsonl)" = 1 && \
 		grep -Eq '"Data":"(wheelY=1 wheelX=0|\{Y:1 X:0\})"' build/emulator-inputs.jsonl || { echo "expected one vertical wheel notch and no momentum"; exit 1; }; \

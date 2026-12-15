@@ -18,6 +18,8 @@ final class DeviceWindowController: NSWindowController, NSWindowDelegate, Engine
     let stillRefresh: StillRefresh
     private(set) var videoView: CaptureVideoView!
     private let statusLabel = NSTextField(labelWithString: "Starting…")
+    private let shortcutButton = NSButton(title: "⌘Tab stays here · Enable…", target: nil,
+                                          action: #selector(AppDelegate.requestAccessibility))
     private let hud = HintView()
     private let stallOverlay = StallOverlay()
     private let statusBar = NSView()
@@ -274,13 +276,18 @@ final class DeviceWindowController: NSWindowController, NSWindowDelegate, Engine
     private func captureChanged(_ captured: Bool) {
         if captured && !keyboardHintShown {
             keyboardHintShown = true
-            if input.eventTapActive {
-                hud.show("Keyboard goes to \(device.name)  ·  press ⌃⌘ to release", for: 2.5)
-            } else {
-                hud.show("Keyboard goes to \(device.name)  ·  ⌃⌘ releases  ·  ⌘Space, ⌘Tab stay here until you allow Accessibility (Device menu)", for: 5)
-            }
+            let warning = shortcutWarning
+            let hint = warning ?? "Keyboard goes to \(device.name)"
+            hud.show(hint + "  ·  ⌃⌘ releases", for: warning == nil ? 2.5 : 5)
         }
         refreshStatus()
+    }
+
+    private var shortcutWarning: String? {
+        if input.needsAccessibility { return "⌘Tab stays here  ·  Device › Enable System Shortcut Capture…" }
+        if input.secureInputActive { return "Secure Input is on. System shortcuts stay here." }
+        if !input.eventTapActive { return "System shortcuts stay here while capture retries" }
+        return nil
     }
 
     @objc private func viewControlChanged() {
@@ -628,9 +635,15 @@ final class DeviceWindowController: NSWindowController, NSWindowDelegate, Engine
         let bar = statusBar
         bar.wantsLayer = true
         bar.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
-        statusLabel.translatesAutoresizingMaskIntoConstraints = false
+        // Keep the repair action visible even when the stream stats truncate.
+        shortcutButton.controlSize = .mini
+        shortcutButton.toolTip = AccessibilityAccess.guidance
+        shortcutButton.target = NSApp.delegate
+        shortcutButton.isHidden = true
+        let status = NSStackView(views: [shortcutButton, statusLabel])
+        status.translatesAutoresizingMaskIntoConstraints = false
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        bar.addSubview(statusLabel)
+        bar.addSubview(status)
         viewControl.controlSize = .mini
         viewControl.font = .systemFont(ofSize: NSFont.smallSystemFontSize - 1)
         viewControl.translatesAutoresizingMaskIntoConstraints = false
@@ -678,9 +691,9 @@ final class DeviceWindowController: NSWindowController, NSWindowDelegate, Engine
             bar.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             bar.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             bar.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-            statusLabel.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 8),
-            statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: viewControl.leadingAnchor, constant: -8),
-            statusLabel.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+            status.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 8),
+            status.trailingAnchor.constraint(lessThanOrEqualTo: viewControl.leadingAnchor, constant: -8),
+            status.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
         ])
         window.contentView = container
         window.initialFirstResponder = view
@@ -1364,12 +1377,16 @@ final class DeviceWindowController: NSWindowController, NSWindowDelegate, Engine
         if decoded.errors > 0 { parts.append("decode errors \(decoded.errors)") }
         if decoder.paused { parts.append("paused (hidden)") }
         if snapshot.PasteInProgress == true || pendingPasteID != nil { parts.append("pasting…") }
+        shortcutButton.isHidden = !input.needsAccessibility
         if input.viewOnly {
             parts.append("view only")
         } else if input.captured {
-            let captured = input.eventTapActive ? "captured incl. system shortcuts" : "captured (system shortcuts stay local: allow Accessibility)"
-            parts.append("input \(captured) (⌃⌘ releases)")
-            if input.secureInputActive { parts.append("⚠︎ Secure Input is on: system shortcuts stay local") }
+            if let warning = shortcutWarning {
+                if !input.needsAccessibility { parts.insert(warning, at: 0) }
+                parts.append("keyboard captured (⌃⌘ releases)")
+            } else {
+                parts.append("input captured incl. system shortcuts (⌃⌘ releases)")
+            }
         } else {
             parts.append("input released (click or press ⌘ twice to capture)")
         }
@@ -1406,6 +1423,9 @@ final class DeviceWindowController: NSWindowController, NSWindowDelegate, Engine
     }
 
     func windowDidResignKey(_ notification: Notification) {
+        // A system shortcut can take focus with Command still down.
+        // Repeat the hint on recapture even if the status bar is hidden.
+        if input.needsAccessibility && input.keysHeld { keyboardHintShown = false }
         // Focus left mid-press (⌘Tab during a drag): release everything on
         // the remote so nothing stays stuck.
         input.focusLost()

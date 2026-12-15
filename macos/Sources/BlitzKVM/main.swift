@@ -549,7 +549,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         device.addItem(item("Cancel Paste", #selector(cancelPaste)))
         device.addItem(item("Release All Keys", #selector(releaseAll)))
         device.addItem(item("Capture Keyboard", #selector(toggleCapture)))
-        device.addItem(item("Enable System Shortcut Capture", #selector(requestAccessibility)))
+        let shortcuts = item("Enable System Shortcut Capture…", #selector(requestAccessibility))
+        shortcuts.toolTip = AccessibilityAccess.guidance
+        device.addItem(shortcuts)
         device.addItem(.separator())
         device.addItem(item("Wake Computer", #selector(wakeComputer)))
         device.addItem(item("Restart JetKVM", #selector(restartJetKVM)))
@@ -683,7 +685,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let c = current else { return }
         c.input.setCaptured(!c.input.captured)
     }
-    @objc private func requestAccessibility() { _ = InputController.accessibilityTrusted(prompt: true) }
+    @MainActor @objc func requestAccessibility() {
+        current?.input.setCaptured(false)
+        permissions.allowAccessibility()
+    }
     @objc private func setProfile(_ sender: NSMenuItem) {
         if let raw = sender.representedObject as? String, let p = ModifierProfile(rawValue: raw) {
             current?.updatePreferences { $0.modifierProfile = p.rawValue }
@@ -869,6 +874,8 @@ extension AppDelegate: NSMenuItemValidation {
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         let c = current
         switch menuItem.action {
+        case #selector(requestAccessibility):
+            return !AccessibilityAccess.system.trusted
         case #selector(setScaling(_:)):
             menuItem.state = c?.device.scaling.rawValue == menuItem.representedObject as? String ? .on : .off
             return c != nil

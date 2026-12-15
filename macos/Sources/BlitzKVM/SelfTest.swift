@@ -100,6 +100,7 @@ final class SelfTest {
         self.crashEngineAfter = crashEngineAfter
         self.snapshotPath = snapshotPath
         controller.capturesOnRequest = false // only inject() sends input
+        controller.input.localShortcuts = { [] } // independent of the operator's shortcut settings
         controller.audio.setMuted(true) // self-tests play no sound
         // Hidden windows stop decoding: stay above other apps' windows, and
         // let the pointer pass through (only inject() sends input).
@@ -222,6 +223,18 @@ final class SelfTest {
         if let e = key(.keyDown, code: 0x00, chars: "A", flags: shiftDown) { view.keyDown(with: e) }
         if let e = key(.keyUp, code: 0x00, chars: "A", flags: shiftDown) { view.keyUp(with: e) }
         if let e = key(.flagsChanged, code: 0x38, chars: "") { view.flagsChanged(with: e) }
+        // Cycle forward and back with Command held. Only this test view
+        // receives the events, so the operator's Mac never switches apps.
+        if let e = key(.flagsChanged, code: 0x37, chars: "", flags: commandDown) { view.flagsChanged(with: e) }
+        for flags in [commandDown, commandDown.union(shiftDown)] {
+            if flags.contains(.shift), let e = key(.flagsChanged, code: 0x38, chars: "", flags: flags) {
+                view.flagsChanged(with: e)
+            }
+            if let e = key(.keyDown, code: 0x30, chars: "\t", flags: flags) { _ = view.performKeyEquivalent(with: e) }
+            if let e = key(.keyUp, code: 0x30, chars: "\t", flags: flags) { view.keyUp(with: e) }
+        }
+        if let e = key(.flagsChanged, code: 0x38, chars: "", flags: commandDown) { view.flagsChanged(with: e) }
+        if let e = key(.flagsChanged, code: 0x37, chars: "") { view.flagsChanged(with: e) }
         let center = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             if let e = NSEvent.mouseEvent(with: type, location: center, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,

@@ -210,7 +210,8 @@ struct PermissionsSection: View {
 
     private var accessibilityRow: some View {
         StatusRow(symbol: "keyboard", tint: .purple, title: "Accessibility", tag: "Recommended",
-                  note: "Send ⌘Tab and ⌘Space to the remote computer.") {
+                  note: permissions.accessibility ? "Send ⌘Tab and ⌘Space to the remote computer."
+                    : AccessibilityAccess.guidance) {
             if permissions.accessibility {
                 DoneBadge(title: "Allowed")
             } else {

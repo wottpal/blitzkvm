@@ -27,10 +27,91 @@ final class InputControllerTests: XCTestCase {
     private let option = LocalShortcut.option
     private let fn = LocalShortcut.function
 
+    private func isolatedDefaults() -> UserDefaults {
+        let name = "ShortcutTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        addTeardownBlock { defaults.removePersistentDomain(forName: name) }
+        return defaults
+    }
+
+    func testFirstCaptureAsksOnceAndNeverOpensSettingsByItself() {
+        var prompts = 0
+        let access = AccessibilityAccess(defaults: isolatedDefaults(), check: { prompt in
+            if prompt { prompts += 1 }
+            return false
+        }, openSettings: { XCTFail() })
+        let input = InputController(access: access)
+        input.viewOnly = true
+        input.setCaptured(true)
+        XCTAssertEqual(prompts, 0)
+        input.viewOnly = false
+        input.setCaptured(true)
+        input.ensureEventTap()
+        input.focusLost()
+        input.setCaptured(true)
+        XCTAssertEqual(prompts, 1)
+        XCTAssertTrue(input.needsAccessibility)
+    }
+
+    func testPreviouslyAskedButUntrustedBuildOffersSettingsOnExplicitRequestOnly() {
+        let defaults = isolatedDefaults()
+        defaults.set(true, forKey: "askedForAccessibility") // survives a signing team change
+        var prompts = 0, opens = 0
+        var trusted = false
+        let access = AccessibilityAccess(defaults: defaults, check: { prompt in
+            if prompt { prompts += 1 }
+            return trusted
+        }, openSettings: { opens += 1 })
+        let input = InputController(access: access)
+        input.setCaptured(true)
+        input.ensureEventTap()
+        XCTAssertTrue(input.captured)
+        XCTAssertTrue(input.needsAccessibility)
+        XCTAssertEqual(opens, 0)
+        XCTAssertFalse(access.request())
+        XCTAssertEqual(opens, 1)
+        XCTAssertEqual(prompts, 0)
+        input.focusLost()
+        XCTAssertFalse(input.needsAccessibility)
+        trusted = true
+        XCTAssertTrue(access.request())
+        XCTAssertEqual(opens, 1)
+        XCTAssertEqual(prompts, 0)
+    }
+
+    func testTapSwallowsBothAppSwitchChordsOnlyDuringActiveCapture() {
+        let (input, sent) = captured([LocalShortcut(keyCode: nil, modifiers: option | fn)])
+        let cmd = LocalShortcut.command | 0x08
+        let both = cmd | LocalShortcut.shift | 0x02
+        func passed(_ type: CGEventType, _ code: Int64, _ flags: UInt64, active: Bool = true) -> Bool {
+            let event = CGEvent(source: nil)!
+            event.type = type
+            event.flags = CGEventFlags(rawValue: flags)
+            event.setIntegerValueField(.keyboardEventKeycode, value: code)
+            event.setIntegerValueField(.eventSourceUnixProcessID, value: 0)
+            return input.handleTap(type: type, event: event, posted: false, active: active) != nil
+        }
+        XCTAssertTrue(passed(.keyDown, 0x30, cmd, active: false))
+        XCTAssertFalse(passed(.flagsChanged, 0x37, cmd))
+        XCTAssertFalse(passed(.keyDown, 0x30, cmd))
+        XCTAssertFalse(passed(.keyUp, 0x30, cmd))
+        XCTAssertFalse(passed(.flagsChanged, 0x38, both))
+        XCTAssertFalse(passed(.keyDown, 0x30, both))
+        XCTAssertFalse(passed(.keyUp, 0x30, both))
+        XCTAssertFalse(passed(.flagsChanged, 0x38, cmd))
+        XCTAssertFalse(passed(.flagsChanged, 0x37, 0))
+        let keys: [(UInt8, Bool)] = [(227, true), (43, true), (43, false), (225, true),
+                                     (43, true), (43, false), (225, false), (227, false)]
+        XCTAssertEqual(sent(), keys.map { EngineProtocol.key(hid: $0.0, pressed: $0.1) })
+        XCTAssertFalse(input.keysHeld)
+        input.focusLost()
+        XCTAssertTrue(passed(.keyDown, 0x30, both))
+    }
+
     /// A captured controller (no Accessibility prompt, no tap in tests).
     private func captured(_ shortcuts: [LocalShortcut]) -> (InputController, () -> [Data]) {
-        UserDefaults.standard.set(true, forKey: InputController.askedForAccessibilityKey)
-        let input = InputController()
+        let input = InputController(access: AccessibilityAccess(defaults: isolatedDefaults(), check: { _ in false },
+                                                               openSettings: { XCTFail() }))
         var sent: [Data] = []
         input.send = { sent.append($0) }
         input.localShortcuts = { shortcuts }

@@ -1,6 +1,36 @@
 import AppKit
 import Network
 
+/// The prompt history survives a signing team change. Only macOS can tell
+/// whether the permission applies to the app that is running now.
+struct AccessibilityAccess {
+    private static let askedKey = "askedForAccessibility"
+    var defaults = UserDefaults.standard
+    var check: (Bool) -> Bool = { prompt in
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: prompt] as CFDictionary
+        return AXIsProcessTrustedWithOptions(options)
+    }
+    var openSettings: () -> Void = {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+    }
+
+    static let system = AccessibilityAccess()
+    static let guidance = "Allow BlitzKVM to send ⌘Tab and ⌘Space. If it’s already on, remove BlitzKVM from Accessibility and add this copy again."
+    var trusted: Bool { check(false) }
+
+    /// Ask once on capture. A later explicit request must still do
+    /// something even when macOS no longer shows the prompt.
+    func request(onCapture: Bool = false) -> Bool {
+        if trusted { return true }
+        if defaults.bool(forKey: Self.askedKey) {
+            if !onCapture { openSettings() }
+            return false
+        }
+        defaults.set(true, forKey: Self.askedKey)
+        return check(true)
+    }
+}
+
 /// The macOS permissions BlitzKVM needs, asked for on the welcome screen and
 /// shown in Settings:
 /// Local Network (required: JetKVMs answer on the local network) and
@@ -16,7 +46,7 @@ final class PermissionsModel: ObservableObject {
     }
 
     @Published private(set) var localNetwork = LocalNetwork.notAsked
-    @Published private(set) var accessibility = InputController.accessibilityTrusted(prompt: false)
+    @Published private(set) var accessibility = AccessibilityAccess.system.trusted
     /// The welcome screen shows: on first launch, and whenever Local Network
     /// access is off.
     @Published private(set) var showsOnboarding: Bool
@@ -48,7 +78,7 @@ final class PermissionsModel: ObservableObject {
     /// only at launch and on the welcome screen, as each check briefly
     /// advertises on the network.
     func refresh() {
-        accessibility = InputController.accessibilityTrusted(prompt: false)
+        accessibility = AccessibilityAccess.system.trusted
         guard UserDefaults.standard.bool(forKey: Self.localNetworkAskedKey), localNetwork != .asking,
               !checkedLocalNetwork || localNetwork != .allowed || showsOnboarding || watchers > 0 else { return }
         checkLocalNetwork(timeout: 3)
@@ -90,13 +120,7 @@ final class PermissionsModel: ObservableObject {
 
     /// Shows the system prompt the first time, then the settings pane.
     func allowAccessibility() {
-        let asked = InputController.askedForAccessibilityKey
-        if UserDefaults.standard.bool(forKey: asked) {
-            open("Privacy_Accessibility")
-        } else {
-            UserDefaults.standard.set(true, forKey: asked)
-            accessibility = InputController.accessibilityTrusted(prompt: true)
-        }
+        accessibility = AccessibilityAccess.system.request()
     }
 
     // MARK: Welcome screen
@@ -131,7 +155,7 @@ final class PermissionsModel: ObservableObject {
         poll = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                let trusted = InputController.accessibilityTrusted(prompt: false)
+                let trusted = AccessibilityAccess.system.trusted
                 if trusted != self.accessibility { self.accessibility = trusted }
             }
         }
