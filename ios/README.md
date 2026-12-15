@@ -82,7 +82,9 @@ opens the box with the seal key, checks the request against the roster the app s
 happens in the app, because Face ID can't run in an extension.
 
 When a request ends, the broker sends a quiet push. The extension removes the request's earlier notifications and
-shows a quiet note of how it ended ("Approved on …", "Expired"). A request withdrawn on the computer (answered or
+shows a quiet note of how it ended ("Approved on …", "Expired"). If the action later fails, firmware
+0.5.11-fork.2 sends a quiet correction. A disconnect stays visible even with filtering enabled.
+A request withdrawn on the computer (answered or
 closed there) needs no note: the extension shows nothing for it, but only with the entitlement
 `com.apple.developer.usernotifications.filtering`, which Apple grants per team on request (the Account Holder
 submits [the request form](https://developer.apple.com/contact/request/notification-service)). Without the

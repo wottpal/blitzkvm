@@ -20,7 +20,7 @@ enum PushedMessage {
     case request(VerifiedRequest, broker: PairedBroker, roster: Roster, repeats: Int)
     /// A request left pending: answered (here, elsewhere, at the computer),
     /// expired or withdrawn. Its notifications make room for a quiet one.
-    case ended(requestID: String, state: String, by: String?, broker: PairedBroker, roster: Roster)
+    case ended(requestID: String, state: String, by: String?, withdrawn: Bool, broker: PairedBroker, roster: Roster)
     /// A device asked to pair (owners only).
     case enrolling(name: String, broker: PairedBroker)
 
@@ -32,6 +32,7 @@ enum PushedMessage {
         let id: String?
         let state: String?
         let by: String?
+        let note: String?
     }
 
     /// Opens a push's box with the approver's seal key. Nil for anything
@@ -48,7 +49,9 @@ enum PushedMessage {
             // Its box is sealed to this iPhone by the broker: as good as the
             // broker's word, which is all a status ever is.
             guard let id = m.id, id.count == 32, Data(hex: id) != nil, let state = m.state, state != "pending" else { return nil }
-            self = .ended(requestID: id, state: state, by: m.by, broker: broker, roster: roster)
+            // A disconnect carries a note. Never display arbitrary text from it.
+            let withdrawn = state == "cancelled" && (m.note ?? "").isEmpty
+            self = .ended(requestID: id, state: state, by: m.by, withdrawn: withdrawn, broker: broker, roster: roster)
         case "enrolling":
             // Self-signed by the new device's presence key, as the center checks it.
             guard let env = m.enroll, let peek = try? env.peek(Enroll.self),
@@ -93,23 +96,24 @@ struct NotificationText: Equatable {
         case let .request(verified, broker, roster, repeats):
             self.init(request: verified, roster: roster, brokerID: broker.id)
             self.repeats = repeats
-        case let .ended(id, state, by, broker, roster):
-            self.init(title: broker.name, body: Self.outcome(state, by: by.flatMap { roster.approver($0)?.name }),
+        case let .ended(id, state, by, withdrawn, broker, roster):
+            self.init(title: broker.name, body: Self.outcome(state, by: by.flatMap { roster.approver($0)?.name }, withdrawn: withdrawn),
                       thread: broker.id, requestID: id, ended: true)
-            hidden = state == "cancelled"
+            hidden = withdrawn
         case let .enrolling(name, broker):
             self.init(title: broker.name, body: "“\(name)” asks to pair. Admit it in BlitzKVM on the Mac that showed the pairing code.", thread: broker.id, requestID: nil)
         }
     }
 
     /// "Approved on Alex's MacBook Pro", "Expired", …
-    static func outcome(_ state: String, by name: String?) -> String {
+    static func outcome(_ state: String, by name: String?, withdrawn: Bool) -> String {
         let on = name.map { " on \($0)" } ?? ""
         switch state {
         case "approved", "done": return "Approved\(on)."
         case "denied": return "Denied\(on)."
         case "expired": return "Expired: nobody answered in time."
-        case "cancelled": return "Withdrawn: answered or closed on the computer."
+        case "failed": return "The action failed on the remote computer."
+        case "cancelled": return withdrawn ? "Withdrawn: answered or closed on the computer." : "Cancelled because the computer disconnected."
         default: return "Ended without an answer."
         }
     }

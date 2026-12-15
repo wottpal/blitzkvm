@@ -95,12 +95,19 @@ final class NotificationTextTests: XCTestCase {
         XCTAssertTrue(withdrawn.body.hasPrefix("Withdrawn"))
         // Only a withdrawn request goes without a note (where the extension may filter).
         XCTAssertTrue(withdrawn.hidden)
+        let disconnected = try XCTUnwrap(try text(f, f.userInfo(box: try f.box([
+            "op": "status", "id": ask.id, "state": "cancelled", "note": "the target disconnected"
+        ]))))
+        XCTAssertFalse(disconnected.hidden)
+        XCTAssertTrue(disconnected.ended)
+        XCTAssertTrue(disconnected.body.contains("disconnected"))
         XCTAssertEqual(withdrawn.requestID, ask.id, "its earlier notifications are still cleared")
         XCTAssertFalse(approved.hidden)
         XCTAssertFalse(expired.hidden)
         for state in ["denied", "done", "failed"] {
             let t = try XCTUnwrap(try text(f, f.userInfo(box: try f.box(["op": "status", "id": ask.id, "state": state]))))
             XCTAssertFalse(t.hidden, state)
+            if state == "failed" { XCTAssertTrue(t.body.contains("failed")) }
         }
         let request = try XCTUnwrap(try text(f, f.userInfo(box: try f.requestBox(ask))))
         XCTAssertFalse(request.hidden)
