@@ -58,6 +58,9 @@ jobs:
       - name: ApprovalKit (Swift)
         run: swift test --package-path apple/ApprovalKit
 
+      - name: iPhone app and notification extension (unsigned)
+        run: xcodebuild build -quiet -project ios/BlitzKVM.xcodeproj -scheme BlitzKVM -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO
+
       - name: Remote side (Swift, PAM shim)
         run: swift test --package-path remote/blitzkvm-remote && make -C remote/pam test
 
