@@ -487,10 +487,18 @@ final class InputController {
         // macOS delivers scroll events to inactive windows; only a captured
         // (focused) session may scroll the remote.
         guard !viewOnly, captured else { return }
+        // The target handles wheel scrolling itself. AppKit's synthetic
+        // momentum would keep sending new wheel commands after finger lift.
+        if !event.momentumPhase.isEmpty || event.phase.contains(.cancelled) {
+            scroll.reset()
+            return
+        }
+        if event.phase.contains(.began) { scroll.reset() }
         var dy = Double(event.scrollingDeltaY)
         var dx = Double(event.scrollingDeltaX)
         if invertScroll { dy = -dy; dx = -dx }
-        let ticks = scroll.add(deltaX: -dx, deltaY: dy, precise: event.hasPreciseScrollingDeltas)
+        let ticks = scroll.add(deltaX: -dx, deltaY: dy, precise: event.hasPreciseScrollingDeltas, at: event.timestamp)
+        if event.phase.contains(.ended) { scroll.reset() }
         if ticks.y != 0 || ticks.x != 0 {
             send(EngineProtocol.wheel(y: ticks.y, x: ticks.x))
         }

@@ -124,6 +124,8 @@ selftest: app
 	grep -q '"Type":"hidrpc.Keypress","Data":"{Key:4 Press:true}"' build/emulator-inputs.jsonl || { echo "key A not received"; exit 1; }; \
 	grep -q '"Data":"{Key:225 Press:true}"' build/emulator-inputs.jsonl || { echo "Shift not received"; exit 1; }; \
 	grep -q '"Type":"hidrpc.Pointer","Data":"{X:16384 Y:16384 Buttons:1}"' build/emulator-inputs.jsonl || { echo "click not received"; exit 1; }; \
+	test "$$(grep -Ec '"Type":"(rpc.wheelReport|hidrpc.Wheel)"' build/emulator-inputs.jsonl)" = 1 && \
+		grep -Eq '"Data":"(wheelY=1 wheelX=0|\{Y:1 X:0\})"' build/emulator-inputs.jsonl || { echo "expected one vertical wheel notch and no momentum"; exit 1; }; \
 	if command -v ffmpeg >/dev/null; then \
 		ffmpeg -v error -y -f lavfi -i testsrc2=size=1920x1080:rate=30 -t 4 -pix_fmt yuv420p -c:v libx265 -x265-params bframes=0:keyint=15:log-level=error \
 			-bsf:v hevc_metadata=aud=insert -f hevc build/selftest.h265 || exit 1; \

@@ -229,6 +229,19 @@ final class SelfTest {
                 type == .leftMouseDown ? view.mouseDown(with: e) : view.mouseUp(with: e)
             }
         }
+        // A tiny drag followed by a large inertial delta must reach the
+        // emulator as exactly one notch. Deliver only to this test view.
+        let start = DispatchTime.now().uptimeNanoseconds
+        for (index, points) in [Int32(3), 120].enumerated() {
+            guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                                   wheel1: points, wheel2: 0, wheel3: 0) else { return }
+            if index == 1 {
+                cg.timestamp = start + 80_000_000
+                cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(CGMomentumScrollPhase.begin.rawValue))
+            }
+            guard let event = NSEvent(cgEvent: cg) else { return }
+            view.scrollWheel(with: event)
+        }
         inputInjected = true
     }
 

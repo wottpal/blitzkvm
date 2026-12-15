@@ -217,37 +217,67 @@ public struct PixelRect: Equatable {
     }
 }
 
-/// Converts precise trackpad scrolling into wheel ticks without losing
-/// fractions or depending on the event rate.
+/// The JetKVM presents a conventional USB wheel. Give a small drag an
+/// immediate notch, but don't replay an accelerated flick as a burst of
+/// notches for the host to accelerate again.
 public struct ScrollAccumulator {
-    public var pointsPerTick: Double
-    private var pendingY: Double = 0
-    private var pendingX: Double = 0
+    private struct Axis {
+        var lastMotion: TimeInterval?
+        var direction: Double = 0
+        var onset: Double = 0
+        var fraction: Double = 0
 
-    public init(pointsPerTick: Double = 24) {
-        self.pointsPerTick = pointsPerTick
+        mutating func step(_ delta: Double, at time: TimeInterval) -> Int8 {
+            guard delta != 0 else { return 0 }
+            let elapsed = time - (lastMotion ?? time)
+            // Some precision mice have no gesture phases. Start fresh after a pause.
+            if elapsed > 0.18 || elapsed < 0 { self = Axis() }
+            lastMotion = time
+            let sign: Double = delta > 0 ? 1 : -1
+            if direction != sign {
+                onset += delta
+                // Respond to a one-point nudge, but ignore a one-point wobble
+                // in the opposite direction during a longer drag.
+                guard abs(onset) >= (direction == 0 ? 1 : 2) else { return 0 }
+                direction = sign
+                fraction = 0
+                onset = 0
+                return Int8(sign)
+            }
+            onset = 0
+            guard elapsed > 0 else { return 0 }
+
+            // At low speeds a notch takes about 16 points. At higher speeds
+            // add 1/24 s per notch. This keeps the rate below 24/s regardless
+            // of the event frequency. Never bank a burst to send later.
+            let distance = abs(delta)
+            let speed = distance / elapsed
+            fraction += min(1, distance / (16 + speed / 24))
+            guard fraction >= 1 - 1e-9 else { return 0 }
+            fraction -= 1
+            return Int8(sign)
+        }
     }
 
-    /// Adds a scroll delta; returns whole ticks to send (each clamped to Int8).
-    public mutating func add(deltaX: Double, deltaY: Double, precise: Bool) -> (y: Int8, x: Int8) {
+    private var x = Axis()
+    private var y = Axis()
+
+    public init() {}
+
+    public mutating func add(deltaX: Double, deltaY: Double, precise: Bool, at time: TimeInterval) -> (y: Int8, x: Int8) {
         if !precise {
             // Line-based mouse wheels: one notch is one tick.
+            reset()
             return (Self.clampTick(deltaY.rounded()), Self.clampTick(deltaX.rounded()))
         }
-        pendingY += deltaY / pointsPerTick
-        pendingX += deltaX / pointsPerTick
-        // A tiny epsilon keeps accumulated float error (10 × 0.1 = 0.999…)
-        // from swallowing a tick.
-        let y = (pendingY + (pendingY < 0 ? -1e-9 : 1e-9)).rounded(.towardZero)
-        let x = (pendingX + (pendingX < 0 ? -1e-9 : 1e-9)).rounded(.towardZero)
-        pendingY -= y
-        pendingX -= x
-        return (Self.clampTick(y), Self.clampTick(x))
+        // A small sideways drift should not trigger the other axis's first notch.
+        let vertical = abs(deltaY) * 4 < abs(deltaX) ? 0 : deltaY
+        let horizontal = abs(deltaX) * 4 < abs(deltaY) ? 0 : deltaX
+        return (y.step(vertical, at: time), x.step(horizontal, at: time))
     }
 
     public mutating func reset() {
-        pendingX = 0
-        pendingY = 0
+        self = ScrollAccumulator()
     }
 
     static func clampTick(_ v: Double) -> Int8 {

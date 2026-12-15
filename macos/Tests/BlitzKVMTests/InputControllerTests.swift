@@ -39,6 +39,61 @@ final class InputControllerTests: XCTestCase {
         return (input, { sent })
     }
 
+    // Create AppKit events without posting input to this Mac or a real device.
+    private func scrollEvent(_ y: Int32, x: Int32 = 0, at time: Double = 1, phase: CGScrollPhase? = nil,
+                             momentum: CGMomentumScrollPhase = .none, unit: CGScrollEventUnit = .pixel) -> NSEvent {
+        let cg = CGEvent(scrollWheelEvent2Source: nil, units: unit, wheelCount: 2, wheel1: y, wheel2: x, wheel3: 0)!
+        cg.timestamp = UInt64(time * 1e9)
+        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase?.rawValue ?? 0))
+        cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(momentum.rawValue))
+        return NSEvent(cgEvent: cg)!
+    }
+
+    func testScrollStopsAtLiftAndDoesNotReplayMomentum() {
+        let (input, sent) = captured([])
+        input.scroll(scrollEvent(3, phase: .began))
+        XCTAssertEqual(sent(), [EngineProtocol.wheel(y: 1, x: 0)])
+        input.scroll(scrollEvent(0, at: 1.01, phase: .ended))
+        let before = sent()
+        for i in 1...120 {
+            let event = scrollEvent(Int32(121 - i), at: 1.01 + Double(i) / 120, momentum: i == 1 ? .begin : .continuous)
+            XCTAssertFalse(event.momentumPhase.isEmpty)
+            input.scroll(event)
+        }
+        XCTAssertEqual(sent().count, before.count, "no wheel frames after lift")
+        input.scroll(scrollEvent(-3, at: 2.02, phase: .began))
+        XCTAssertEqual(sent().last, EngineProtocol.wheel(y: -1, x: 0))
+    }
+
+    func testScrollHonorsCaptureViewOnlyAndAxisSigns() {
+        let (input, sent) = captured([])
+        input.scroll(scrollEvent(3, x: -3, phase: .began))
+        input.invertScroll = true
+        input.scroll(scrollEvent(3, x: -3, at: 1.01, phase: .began))
+        input.scroll(scrollEvent(-3, x: 2, unit: .line))
+        XCTAssertEqual(sent(), [EngineProtocol.wheel(y: 1, x: 1), EngineProtocol.wheel(y: -1, x: -1),
+                                EngineProtocol.wheel(y: 3, x: 2)])
+        input.viewOnly = true
+        input.scroll(scrollEvent(120))
+        XCTAssertEqual(sent().count, 3)
+        input.viewOnly = false
+        input.setCaptured(false)
+        let before = sent()
+        input.scroll(scrollEvent(120))
+        XCTAssertEqual(sent(), before)
+    }
+
+    func testScrollGesturesAreIndependentAndCancellationIsSilent() {
+        let (input, sent) = captured([])
+        input.scroll(scrollEvent(0, phase: .began))
+        input.scroll(scrollEvent(1, at: 1.01, phase: .changed))
+        input.scroll(scrollEvent(0, at: 1.02, phase: .ended))
+        input.scroll(scrollEvent(1, at: 1.03, phase: .began))
+        input.scroll(scrollEvent(-60, at: 1.04, phase: .cancelled))
+        input.scroll(scrollEvent(1, at: 1.05))
+        XCTAssertEqual(sent(), Array(repeating: EngineProtocol.wheel(y: 1, x: 0), count: 3))
+    }
+
     func testAKeyShortcutStaysHere() {
         let (input, _) = captured([LocalShortcut(keyCode: 2, modifiers: LocalShortcut.control | option, keyLabel: "D")])
         XCTAssertEqual(input.route(.keyDown, keyCode: 2, flags: LocalShortcut.control | option, fromApp: false), .local)

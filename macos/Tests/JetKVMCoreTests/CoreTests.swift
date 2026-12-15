@@ -237,14 +237,13 @@ final class GeometryTests: XCTestCase {
     }
 
     func testScrollAccumulatorKeepsFractions() {
-        var acc = ScrollAccumulator(pointsPerTick: 10)
-        var total = 0
-        for _ in 0..<25 {
-            total += Int(acc.add(deltaX: 0, deltaY: 1, precise: true).y)
+        var acc = ScrollAccumulator()
+        // At 96 points/s it takes 20 points per notch after the initial one.
+        let ticks = (0...40).filter { i in
+            acc.add(deltaX: 0, deltaY: 1, precise: true, at: Double(i) / 96).y != 0
         }
-        XCTAssertEqual(total, 2, "25 points at 10 points per tick is 2 ticks, remainder kept")
-        XCTAssertEqual(acc.add(deltaX: 0, deltaY: 5, precise: true).y, 1)
-        XCTAssertEqual(acc.add(deltaX: 0, deltaY: -3, precise: false).y, -3)
+        XCTAssertEqual(ticks, [0, 20, 40])
+        XCTAssertEqual(acc.add(deltaX: 0, deltaY: -3, precise: false, at: 1).y, -3)
     }
 }
 

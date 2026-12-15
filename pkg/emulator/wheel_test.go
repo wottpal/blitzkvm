@@ -2,6 +2,7 @@ package emulator
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -66,14 +67,28 @@ func TestWheelOverHIDRPCOnStock0511(t *testing.T) {
 	if c.HasFirmwareFeature(waitCtx, client.FeatureHIDRPCWheel) {
 		t.Fatal("stock firmware lists no features")
 	}
-	if err := c.SendWheel(-1, 0); err != nil {
+	// A short drag, a reversal and horizontal motion. The button change
+	// goes through the same ordered HID channel and marks the end.
+	for _, step := range [][2]int8{{1, 0}, {1, 0}, {-1, 0}, {0, -1}} {
+		if err := c.SendWheel(step[0], step[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.SendAbsPointer(16000, 8000, 1); err != nil {
 		t.Fatal(err)
 	}
 	deadline = time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
+		var got []string
 		for _, in := range srv.Inputs() {
 			switch in.Type {
 			case "hidrpc.Wheel":
+				got = append(got, in.Data)
+			case "hidrpc.Pointer":
+				want := []string{"{Y:1 X:0}", "{Y:1 X:0}", "{Y:-1 X:0}", "{Y:0 X:-1}"}
+				if !slices.Equal(got, want) {
+					t.Fatalf("wheel reports before pointer: got %v, want %v", got, want)
+				}
 				return
 			case "rpc.wheelReport":
 				t.Fatalf("wheel went over JSON-RPC, which 0.5.11 no longer has: %+v", in)
@@ -81,5 +96,5 @@ func TestWheelOverHIDRPCOnStock0511(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatalf("no wheel report arrived; inputs: %+v", srv.Inputs())
+	t.Fatalf("no pointer after wheel reports; inputs: %+v", srv.Inputs())
 }
