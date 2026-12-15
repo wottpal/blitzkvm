@@ -138,6 +138,20 @@ public final class DeviceStore {
         }
     }
 
+    /// Merge menu changes without overwriting newer addresses or setup data.
+    public func updatePreferences(from device: Device) {
+        guard var saved = self.device(id: device.id) else { return }
+        saved.modifierProfile = device.modifierProfile
+        saved.viewMode = device.viewMode
+        saved.exactPixelScaling = device.exactPixelScaling
+        saved.matchWindowScale = device.matchWindowScale
+        saved.matchWindowRefresh = device.matchWindowRefresh
+        saved.invertScroll = device.invertScroll
+        saved.autoQuality = device.autoQuality
+        saved.qualityLevel = device.qualityLevel
+        upsert(saved)
+    }
+
     public func remove(id: String) {
         devices.removeAll { $0.id == id }
     }

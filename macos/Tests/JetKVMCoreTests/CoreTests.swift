@@ -266,6 +266,29 @@ final class BarcodeTests: XCTestCase {
 }
 
 final class DeviceLibraryTests: XCTestCase {
+    func testMatchWindowMenuPreferencesSurviveRelaunch() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = DeviceStore(url: url)
+        var window = Device(name: "Mac", addresses: ["192.168.1.40"])
+        var saved = window
+        saved.addresses.append("jetkvm.local")
+        store.upsert(saved)
+        window.matchScale = 1.5
+        window.matchWindowRefresh = 90
+        store.updatePreferences(from: window)
+        try store.save()
+        let reloaded = try XCTUnwrap(DeviceStore(url: url).device(id: saved.id))
+        XCTAssertEqual(reloaded.addresses, saved.addresses)
+        XCTAssertEqual(reloaded.matchScale, 1.5)
+        XCTAssertEqual(reloaded.matchWindowRefresh, 90)
+        window.matchScale = 1
+        window.matchWindowRefresh = nil
+        store.updatePreferences(from: window)
+        try store.save()
+        XCTAssertEqual(DeviceStore(url: url).devices, [saved])
+    }
+
     func testStoreRoundTrips() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("devices.json")
         let store = DeviceStore(url: url)
@@ -654,6 +677,12 @@ final class RemoteDisplayTests: XCTestCase {
                        "needs a pixel clock above the slow link")
         XCTAssertFalse(RemoteDisplay.fits(.init(width: 3008, height: 1268), refresh: 25),
                        "larger than stock capture buffers")
+        // The capture driver pads frames to 16 lines: 3168×1320 needs
+        // 6336 × 1328 bytes, more than 8 MiB, and its picture never started.
+        XCTAssertEqual(RemoteDisplay.captureBytes(.init(width: 3168, height: 1320)), 8_414_208)
+        XCTAssertFalse(RemoteDisplay.fits(.init(width: 3168, height: 1320), refresh: 24, captureMaxBytes: 8 << 20))
+        let wide = RemoteDisplay.mode(fitting: 3840, 1600, captureMaxBytes: 8 << 20)
+        XCTAssertLessThanOrEqual(RemoteDisplay.captureBytes(wide.size), 8 << 20, "\(wide)")
     }
 
     /// Timings measured to stream cleanly on a JetKVM with a Mac host

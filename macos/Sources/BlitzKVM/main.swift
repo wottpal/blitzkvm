@@ -441,14 +441,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Persists preferences changed from the menus.
     private func recordPreferences(_ device: Device) {
-        guard var saved = store.device(id: device.id) else { return }
-        saved.modifierProfile = device.modifierProfile
-        saved.viewMode = device.viewMode
-        saved.exactPixelScaling = device.exactPixelScaling
-        saved.invertScroll = device.invertScroll
-        saved.autoQuality = device.autoQuality
-        saved.qualityLevel = device.qualityLevel
-        store.upsert(saved)
+        store.updatePreferences(from: device)
         try? store.save()
         devicesModel.reload()
     }

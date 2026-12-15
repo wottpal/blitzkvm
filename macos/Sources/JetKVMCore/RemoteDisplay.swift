@@ -99,7 +99,7 @@ public enum RemoteDisplay {
 
     /// Whether `size` streams at `refresh` Hz.
     public static func fits(_ size: Size, refresh: Int, captureMaxBytes: Int = defaultCaptureMaxBytes) -> Bool {
-        guard size.width * size.height * 2 <= captureMaxBytes,
+        guard captureBytes(size) <= captureMaxBytes,
               Double(size.width * size.height * refresh) <= maxEncodePixelsPerSecond else { return false }
         if refresh <= slowLinkMaxRefresh {
             let t = slowLinkTiming(for: size, refresh: refresh)
@@ -109,6 +109,14 @@ public enum RemoteDisplay {
         let t = fastLinkTiming(for: size, refresh: refresh)
         return size.width <= maximum.width && size.height <= maximum.height && t.pixelClockKHz <= maxPixelClockKHz
             && Double(size.width) * (1 - Double(t.pixelClockKHz) / 1000 / fastCSIMegapixels) <= maxFIFODrift
+    }
+    /// The bytes one captured frame of `size` takes in a capture buffer
+    /// (YUYV, 2 bytes per pixel). The capture driver pads a frame to a
+    /// multiple of 16 lines: 3168×1320 takes 6336 × 1328 bytes, 25 KiB more
+    /// than the fork's 8 MiB buffers. Firmware up to 0.5.11-fork.1 waits for
+    /// a buffer that large forever, and the picture never starts.
+    public static func captureBytes(_ size: Size) -> Int {
+        size.width * 2 * ((size.height + 15) / 16 * 16)
     }
     public static let widthStep = 16
     public static let heightStep = 4
