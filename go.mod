@@ -20,8 +20,6 @@ require (
 	golang.org/x/text v0.43.0
 )
 
-require github.com/cloudflare/circl v1.6.4 // indirect
-
 require (
 	github.com/dmarkham/enumer v1.7.2 // indirect
 	github.com/google/uuid v1.6.0 // indirect

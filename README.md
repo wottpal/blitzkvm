@@ -197,7 +197,7 @@ The rest of this README is for contributors, human or agent. [`AGENTS.md`](AGENT
 | `pkg/input` | Keyboard mapping and layout-aware paste; `layouts_gen.go` is generated. |
 | `pkg/netimpair` | The slow-link model behind `BLITZKVM_IMPAIR`. |
 | `pkg/emulator`, `test/emulator-serve` | A firmware-faithful fake JetKVM (behaves like firmware 0.5.9) and its CLI, so everything can be tested without hardware. |
-| `approval/` | Remote approvals' protocol (`PROTOCOL.md`), a Go module of its own (MIT; the firmware builds it with Go 1.25): `wire` (envelopes, HPKE boxes, rosters, asks, decisions) and `broker` (the broker the firmware and the emulator run). `testdata/vectors.json` pins the protocol for Swift and TypeScript. |
+| `approval/` | Remote approvals' protocol (`PROTOCOL.md`), a Go module of its own (MIT; the firmware builds it with Go 1.26): `wire` (envelopes, HPKE boxes, rosters, asks, decisions) and `broker` (the broker the firmware and the emulator run). `testdata/vectors.json` pins the protocol for Swift and TypeScript. |
 | `apple/ApprovalKit` | The protocol in Swift for the app, the iOS app and the remote daemon: keys (Secure Enclave), the password vault, the approver's state (`ApprovalCenter`) and its WebSockets, and how a request reads on the Mac and the iPhone (`ApprovalSummary`). |
 | `remote/` | What runs on the remote Mac: `blitzkvm-remote` (root daemon, GUI agent, `confirm`), the sudo plugin's PAM shim (C) and the install scripts. |
 | `ios/` | The iPhone app (approver; FMD Labs team). |
@@ -231,7 +231,7 @@ Run root targets from the repository root and macOS targets with `make -C macos 
 | `make check` | What CI runs (`.github/workflows/ci.yml`): vet, generate-check, race tests, timing tests, govulncheck, OpenH264 tests, Swift tests |
 | `make layouts UPSTREAM=../kvm` | Regenerates `pkg/input/layouts_gen.go` from a `jetkvm/kvm` checkout |
 | `make emulator` | Runs the emulator on `http://127.0.0.1:8080` (no password); `go run ./test/emulator-serve --approvals` adds D20's broker, its host link at `127.0.0.1:4023` |
-| `go -C approval test -race ./...` | The approval protocol and broker (run it with `GOTOOLCHAIN=go1.25.1` too: the firmware's Go) |
+| `go -C approval test -race ./...` | The approval protocol and broker (run it with `GOTOOLCHAIN=go1.26.10` too: the firmware's Go) |
 | `swift test --package-path apple/ApprovalKit` | ApprovalKit, incl. the protocol vectors |
 | `swift test --package-path remote/blitzkvm-remote`, `make -C remote/pam test` | The remote daemon and the sudo plugin's shim |
 | `make -C remote test`, `make -C remote test-matrix` | The remote side's tests, with its scenario matrix: prompts across screen sizes and places, 1Password's states, agent, keyboard and link conditions, on a simulated clock (about 20 s); `test-matrix` adds the long sweep |

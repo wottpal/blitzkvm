@@ -2,14 +2,19 @@ package wire
 
 import (
 	"crypto/ecdh"
+	"crypto/hpke"
 	"crypto/rand"
 	"errors"
 	"fmt"
-
-	"github.com/cloudflare/circl/hpke"
 )
 
-var suite = hpke.NewSuite(hpke.KEM_P256_HKDF_SHA256, hpke.KDF_HKDF_SHA256, hpke.AEAD_AES256GCM)
+// The HPKE suite: DHKEM(P-256, HKDF-SHA256), HKDF-SHA256, AES-256-GCM. The
+// standard library's, not circl's: the firmware's go.mod replaces circl with
+// an old fork of it that its NetBird client needs.
+var (
+	suiteKDF  = hpke.HKDFSHA256()
+	suiteAEAD = hpke.AES256GCM()
+)
 
 const (
 	infoBox    = "BKA1 box"
@@ -53,19 +58,19 @@ func (k *SealKey) Public() []byte { return k.Private.PublicKey().Bytes() }
 func (k *SealKey) ID() string { return KID(k.Public()) }
 
 func seal(to []byte, info string, aad, plaintext []byte) ([]byte, error) {
-	pub, err := hpke.KEM_P256_HKDF_SHA256.Scheme().UnmarshalBinaryPublicKey(to)
+	point, err := ecdh.P256().NewPublicKey(to)
 	if err != nil {
 		return nil, fmt.Errorf("seal key: %w", err)
 	}
-	sender, err := suite.NewSender(pub, []byte(info))
+	pub, err := hpke.NewDHKEMPublicKey(point)
+	if err != nil {
+		return nil, fmt.Errorf("seal key: %w", err)
+	}
+	enc, sender, err := hpke.NewSender(pub, suiteKDF, suiteAEAD, []byte(info))
 	if err != nil {
 		return nil, err
 	}
-	enc, sealer, err := sender.Setup(rand.Reader)
-	if err != nil {
-		return nil, err
-	}
-	ct, err := sealer.Seal(plaintext, aad)
+	ct, err := sender.Seal(aad, plaintext)
 	if err != nil {
 		return nil, err
 	}
@@ -79,19 +84,15 @@ func (k *SealKey) open(box []byte, info string, aad []byte) ([]byte, error) {
 	if len(box) < BoxOverhead {
 		return nil, ErrOpen
 	}
-	priv, err := hpke.KEM_P256_HKDF_SHA256.Scheme().UnmarshalBinaryPrivateKey(k.Private.Bytes())
+	priv, err := hpke.NewDHKEMPrivateKey(k.Private)
 	if err != nil {
 		return nil, err
 	}
-	receiver, err := suite.NewReceiver(priv, []byte(info))
-	if err != nil {
-		return nil, err
-	}
-	opener, err := receiver.Setup(box[:encSize])
+	recipient, err := hpke.NewRecipient(box[:encSize], priv, suiteKDF, suiteAEAD, []byte(info))
 	if err != nil {
 		return nil, ErrOpen
 	}
-	plaintext, err := opener.Open(box[encSize:], aad)
+	plaintext, err := recipient.Open(aad, box[encSize:])
 	if err != nil {
 		return nil, ErrOpen
 	}
