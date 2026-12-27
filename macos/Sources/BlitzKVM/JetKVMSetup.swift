@@ -36,13 +36,26 @@ final class JetKVMSetupModel: ObservableObject {
     let approvals: ApprovalsSetupModel
     /// The firmware has the approval broker; nil until checked.
     @Published private(set) var hasApprovals: Bool?
-    /// What the device is, once checked; nil for a model this version doesn't
-    /// know, which is offered no firmware.
-    @Published private(set) var deviceModel: DeviceModel? = .jetKVM
+    /// What the device is, as far as the last answered check says.
+    enum Identity: Equatable {
+        case unchecked
+        case known(DeviceModel)
+        /// A model this version doesn't know: it is offered no firmware.
+        case unknown
+    }
+
+    @Published private(set) var identity = Identity.unchecked
+    /// All the firmware builds this app ships.
     private let bundled = JetKVMSetupModel.bundledFirmware()
-    /// The firmware builds this app ships for this model, the recommended
-    /// BlitzKVM build first.
-    var builds: [(build: FirmwareBuild, binary: URL)] { bundled.filter { $0.build.runs(on: deviceModel) } }
+    /// Those for this device (before the check, all: only a known model gets
+    /// one installed), the recommended BlitzKVM build first.
+    var builds: [(build: FirmwareBuild, binary: URL)] {
+        switch identity {
+        case .unchecked: bundled
+        case .known(let model): bundled.filter { $0.build.runs(on: model) }
+        case .unknown: []
+        }
+    }
 
     var recommended: FirmwareBuild? { builds.first { $0.build.kind == .blitzkvm }?.build }
 
@@ -88,7 +101,7 @@ final class JetKVMSetupModel: ObservableObject {
     var summary: SetupSummary {
         var firmwareUpToDate: Bool?
         switch firmware.value {
-        case _ where deviceModel == nil: firmwareUpToDate = nil // no build to compare with
+        case _ where identity == .unknown: firmwareUpToDate = nil // no build to compare with
         case .bundled(let build)?: firmwareUpToDate = build == recommended
         case .otherBlitzKVM?, .stock?: firmwareUpToDate = false
         case .newerBlitzKVM?: firmwareUpToDate = true // nothing newer to install
@@ -109,20 +122,21 @@ final class JetKVMSetupModel: ObservableObject {
         guard let engine = controller?.engine else { return }
         do {
             let version = try await engine.call("getLocalVersion", as: LocalVersion.self)
-            let known = DeviceModel.reporting(sku: version.sku)
-            if known == nil, deviceModel != nil { AppLog.log("firmware: no build for this model (\(version.sku ?? ""))") }
-            deviceModel = known
+            let model = DeviceModel.reporting(sku: version.sku)
+            if model == nil, identity != .unknown { AppLog.log("firmware: no build for this model (\(version.sku ?? ""))") }
+            identity = model.map(Identity.known) ?? .unknown
+            let candidates = builds.map(\.build)
             // Only the BlitzKVM firmware answers this.
             let hasEncoderControl = (try? await engine.call("getVideoEncoderParams", as: JSONValue.self)) != nil
             let features = (try? await engine.call("getFirmwareFeatures", as: [String].self)) ?? []
             var installed: String?
             var guardVerdict: InstallGuard.Verdict?
-            if ssh, let shell, let known {
-                installed = JetKVMSSH.sha256(fromSumOutput: try await shell.run(known.firmware.hashCommand))
+            if ssh, let shell, let model {
+                installed = JetKVMSSH.sha256(fromSumOutput: try await shell.run(model.firmware.hashCommand))
                 guardVerdict = await settleGuard(shell)
             }
             firmware.value = FirmwareState.evaluate(hasEncoderControl: hasEncoderControl, appVersion: version.appVersion,
-                                                    installedSHA256: installed, bundled: builds.map(\.build), features: features)
+                                                    installedSHA256: installed, bundled: candidates, features: features)
             firmware.error = guardVerdict.flatMap(Self.message)
         } catch {
             firmware.error = Self.describe(error)
@@ -198,18 +212,18 @@ final class JetKVMSetupModel: ObservableObject {
     /// The installed build is kept as `jetkvm_app.backup`, and the boot guard
     /// (InstallGuard) puts it back if the new one doesn't start.
     func installFirmware(_ build: FirmwareBuild) {
-        guard let deviceModel, let bundled = builds.first(where: { $0.build == build }), !firmware.isWorking else { return }
-        let layout = deviceModel.firmware
+        guard !firmware.isWorking else { return }
+        guard case .known(let model) = identity, let bundled = builds.first(where: { $0.build == build }) else {
+            firmware.error = "BlitzKVM couldn't tell which device this is. Nothing was installed."
+            return
+        }
+        let layout = model.firmware
         Task {
             do {
                 firmware.error = nil
                 firmware.progress = "Turning on SSH…"
                 let shell = try await ensureShell()
-                // The SKU is only what the firmware says it runs on.
-                let machine = try await shell.run("uname -m").trimmingCharacters(in: .whitespacesAndNewlines)
-                guard machine == deviceModel.machine else {
-                    throw SetupError("This isn't a \(deviceModel.name) (its processor is \(machine)). Nothing was installed.")
-                }
+                if let refusal = model.refusal(unameOutput: try await shell.run("uname -m")) { throw SetupError(refusal) }
                 firmware.progress = "Uploading the firmware…"
                 let upload = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).gz")
                 defer { try? FileManager.default.removeItem(at: upload) }
@@ -666,8 +680,16 @@ final class JetKVMSetupModel: ObservableObject {
                 "browserAccess": hasBrowserAccessSwitch == false ? "no switch" : text(browserAccess),
                 "clipboard": hasHostLink == false ? "no USB link" : text(clipboard),
                 "approvals": hasApprovals == false ? "no broker" : text(approvals.row),
-                "model": deviceModel?.name ?? "unknown",
+                "model": modelName,
                 "bundledFirmware": builds.map(\.build.title)]
+    }
+
+    private var modelName: String {
+        switch identity {
+        case .unchecked: "unchecked"
+        case .known(let model): model.name
+        case .unknown: "unknown"
+        }
     }
 
     // MARK: Helpers

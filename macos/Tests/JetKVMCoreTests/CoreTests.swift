@@ -327,6 +327,64 @@ final class DeviceLibraryTests: XCTestCase {
         XCTAssertEqual(saved.map { $0["id"] }, [.string("c"), .string("b")])
     }
 
+    /// Values this version doesn't know come back exactly, also inside
+    /// settings it does know, and stay with their own device.
+    func testNewerValuesAreKeptExactly() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        func device(_ id: String, _ more: String) -> String {
+            #"{"id":"\#(id)","name":"n","addresses":["a"],"modifierProfile":"mac","invertScroll":false,\#(more)}"#
+        }
+        try Data("""
+        [\(device("a", #""big":9007199254740993,"none":null,"setup":{"passwordSet":true,"tailscaleConnected":null,"future":true}"#)),
+         \(device("twin", #""model":"one""#)), \(device("twin", #""model":"two""#)),
+         {"id":"b","big":9007199254740993}]
+        """.utf8).write(to: url)
+        func object(_ i: Int) throws -> NSDictionary {
+            let list = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [NSDictionary])
+            return list[i]
+        }
+        let store = DeviceStore(url: url)
+        try store.save()
+        XCTAssertEqual(try object(0)["big"] as? Int64, 9_007_199_254_740_993)
+        XCTAssertEqual(try object(0)["none"] as? NSNull, NSNull())
+        XCTAssertEqual(try object(0)["setup"] as? NSDictionary, ["passwordSet": true, "future": true])
+        XCTAssertEqual(try (1...2).map { try object($0)["model"] as? String }, ["one", "two"])
+        XCTAssertEqual(try object(3)["big"] as? Int64, 9_007_199_254_740_993)
+
+        // A changed setting wins; a setting that goes takes its extras along.
+        var a = try XCTUnwrap(store.device(id: "a"))
+        a.setup = SetupSummary(firmwareUpToDate: true, passwordSet: false)
+        store.upsert(a)
+        try store.save()
+        XCTAssertEqual(try object(0)["setup"] as? NSDictionary, ["firmwareUpToDate": true, "passwordSet": false, "future": true])
+        a.setup = nil
+        store.upsert(a)
+        try store.save()
+        XCTAssertNil(try object(0)["setup"])
+        a.setup = SetupSummary(passwordSet: true)
+        store.upsert(a)
+        try store.save()
+        XCTAssertEqual(try object(0)["setup"] as? NSDictionary, ["passwordSet": true])
+    }
+
+    /// Without anything to keep, the file is written as it always was.
+    func testFileFormatIsUnchanged() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        var device = Device(id: "a", name: "Mac", addresses: ["https://kvm.local"], deviceID: "d")
+        device.matchScale = 0.67
+        device.lastConnected = Date(timeIntervalSince1970: 1_760_000_000)
+        device.setup = SetupSummary(passwordSet: true)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let before = try encoder.encode([device])
+        try before.write(to: url)
+        try DeviceStore(url: url).save()
+        XCTAssertEqual(try Data(contentsOf: url), before)
+    }
+
     /// Something that isn't a device list is still set aside, not overwritten.
     func testUnreadableFileIsSetAside() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -920,7 +978,7 @@ final class JetKVMSetupTests: XCTestCase {
         for sku in [nil, "", "jetkvm-v2", "jetkvm-v2-sdmmc"] as [String?] {
             XCTAssertEqual(DeviceModel.reporting(sku: sku), .jetKVM, sku ?? "none")
         }
-        for sku in ["jetkvm-mini-ethernet", "jetkvm-mini-wireless", "nanokvm-pro", "jetkvm", "v2"] {
+        for sku in ["jetkvm-mini-ethernet", "jetkvm-mini-wireless", "nanokvm-pro", "jetkvm", "jetkvm-v20", "jetkvm-v2-other"] {
             XCTAssertNil(DeviceModel.reporting(sku: sku), sku)
             XCTAssertFalse(fork.runs(on: DeviceModel.reporting(sku: sku)), sku)
         }
@@ -928,6 +986,12 @@ final class JetKVMSetupTests: XCTestCase {
         let other = FirmwareBuild(kind: .blitzkvm, models: ["other"], tag: "t", sha256: "ab", size: 1)
         XCTAssertFalse(other.runs(on: .jetKVM))
         XCTAssertEqual(Set(DeviceModel.all.map(\.id)).count, DeviceModel.all.count)
+
+        // Whatever its firmware says, another processor gets no build.
+        XCTAssertNil(DeviceModel.jetKVM.refusal(unameOutput: "armv7l\n"))
+        XCTAssertEqual(DeviceModel.jetKVM.refusal(unameOutput: "aarch64\n"),
+                       "This isn't a JetKVM (its processor is aarch64). Nothing was installed.")
+        XCTAssertNotNil(DeviceModel.jetKVM.refusal(unameOutput: ""))
     }
 
     /// The commands an install runs on the JetKVM, to the letter: a wrong

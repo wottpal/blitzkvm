@@ -100,35 +100,20 @@ public struct Device: Codable, Equatable, Identifiable {
 }
 
 /// Persists the device list as JSON (Application Support). A newer version of
-/// the app may have written it: what this one doesn't know (a device's other
-/// keys, a device it can't read) is left out of `devices` and kept in the
-/// file.
+/// the app may have written it: what this one doesn't know (other keys of a
+/// device or of its settings, a device it can't read) is left out of
+/// `devices` and kept in the file.
 public final class DeviceStore {
     public let url: URL
     public private(set) var devices: [Device] = []
-    /// Keys of a device that aren't Device's, by its ID.
-    private var unknownKeys: [String: [String: JSONValue]] = [:]
+    /// What the file says about a device that Device doesn't hold, by its ID;
+    /// in the file's order, should two devices share one.
+    private var unknown: [String: [[String: Any]]] = [:]
     /// Entries that aren't devices as this version knows them.
-    private var unreadable: [JSONValue] = []
+    private var unreadable: [Any] = []
 
     /// How many devices in the file this version can't show.
     public var unreadableCount: Int { unreadable.count }
-
-    /// An entry of the file: as it is, and as a device if it is one.
-    private struct Entry: Decodable {
-        let raw: JSONValue
-        let device: Device?
-
-        init(from decoder: Decoder) throws {
-            raw = try JSONValue(from: decoder)
-            device = try? Device(from: decoder)
-        }
-
-        var unknownKeys: [String: JSONValue] {
-            guard case .object(let object) = raw else { return [:] }
-            return object.filter { Device.CodingKeys(rawValue: $0.key) == nil }
-        }
-    }
 
     public init(url: URL) {
         self.url = url
@@ -142,41 +127,101 @@ public final class DeviceStore {
     }
 
     public func load() {
-        unknownKeys = [:]
+        devices = []
+        unknown = [:]
         unreadable = []
-        guard let data = try? Data(contentsOf: url) else { devices = []; return }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        do {
-            let entries = try decoder.decode([Entry].self, from: data)
-            devices = entries.compactMap(\.device)
-            unreadable = entries.filter { $0.device == nil }.map(\.raw)
-            for entry in entries {
-                if let id = entry.device?.id, !entry.unknownKeys.isEmpty { unknownKeys[id] = entry.unknownKeys }
-            }
-        } catch {
+        guard let data = try? Data(contentsOf: url) else { return }
+        guard let entries = try? JSONSerialization.jsonObject(with: data) as? [Any] else {
             // Never let the next save() overwrite a file we could not read:
             // keep it aside for recovery.
             let backup = url.appendingPathExtension("unreadable-\(Int(Date().timeIntervalSince1970))")
             try? FileManager.default.moveItem(at: url, to: backup)
-            devices = []
+            return
+        }
+        for entry in entries {
+            guard let object = entry as? [String: Any], let json = try? JSONSerialization.data(withJSONObject: object),
+                  let device = try? Self.decoder.decode(Device.self, from: json), let held = try? Self.object(device) else {
+                unreadable.append(entry)
+                continue
+            }
+            devices.append(device)
+            unknown[device.id, default: []].append(Self.unknownKeys(of: object, held: held))
         }
     }
 
     public func save() throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        var seen: [String: Int] = [:]
+        var entries: [[String: Any]] = []
+        for device in devices {
+            let n = seen[device.id, default: 0]
+            seen[device.id] = n + 1
+            var entry = try Self.object(device)
+            if let extras = unknown[device.id], n < extras.count {
+                // What belonged to settings the device no longer has is gone
+                // with them.
+                unknown[device.id]?[n] = Self.add(extras[n], to: &entry)
+            }
+            entries.append(entry)
+        }
+        let kept = !unreadable.isEmpty || unknown.values.contains { $0.contains { !$0.isEmpty } }
+        // As always, unless there is something to keep.
+        let data = kept
+            ? try JSONSerialization.data(withJSONObject: (entries as [Any]) + unreadable, options: [.prettyPrinted, .sortedKeys])
+            : try Self.encoder.encode(devices)
+        try data.write(to: url, options: .atomic)
+    }
+
+    private static let decoder: JSONDecoder = {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
+    }()
+
+    private static let encoder: JSONEncoder = {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        var data = try encoder.encode(devices)
-        if !unreadable.isEmpty || devices.contains(where: { unknownKeys[$0.id] != nil }) {
-            var entries = try JSONDecoder().decode([JSONValue].self, from: data)
-            for (i, device) in devices.enumerated() {
-                for (key, value) in unknownKeys[device.id] ?? [:] { entries[i][key] = value }
-            }
-            data = try encoder.encode(entries + unreadable)
+        return encoder
+    }()
+
+    /// A device as the file has it.
+    private static func object(_ device: Device) throws -> [String: Any] {
+        guard let object = try JSONSerialization.jsonObject(with: encoder.encode(device)) as? [String: Any] else {
+            throw CocoaError(.coderInvalidValue)
         }
-        try data.write(to: url, options: .atomic)
+        return object
+    }
+
+    /// The keys of `object` that aren't Device's, also inside its settings
+    /// (one level is all it has), given `held`, the device read from it.
+    private static func unknownKeys(of object: [String: Any], held: [String: Any]) -> [String: Any] {
+        var found: [String: Any] = [:]
+        for (key, value) in object {
+            if Device.CodingKeys(rawValue: key) == nil {
+                found[key] = value
+            } else if let inner = value as? [String: Any], let heldInner = held[key] as? [String: Any] {
+                // null is how a setting's own empty key may look.
+                let more = inner.filter { heldInner[$0.key] == nil && !($0.value is NSNull) }
+                if !more.isEmpty { found[key] = more }
+            }
+        }
+        return found
+    }
+
+    /// Adds `extras` to `entry`; returns those that still had a place.
+    private static func add(_ extras: [String: Any], to entry: inout [String: Any]) -> [String: Any] {
+        var added: [String: Any] = [:]
+        for (key, value) in extras {
+            if Device.CodingKeys(rawValue: key) == nil {
+                entry[key] = value
+                added[key] = value
+            } else if let more = value as? [String: Any], let inner = entry[key] as? [String: Any] {
+                entry[key] = inner.merging(more) { held, _ in held }
+                added[key] = more
+            }
+        }
+        return added
     }
 
     public func upsert(_ device: Device) {
@@ -203,7 +248,7 @@ public final class DeviceStore {
 
     public func remove(id: String) {
         devices.removeAll { $0.id == id }
-        unknownKeys[id] = nil
+        unknown[id] = nil
     }
 
     public func device(id: String) -> Device? {

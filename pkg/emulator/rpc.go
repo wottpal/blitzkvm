@@ -737,6 +737,7 @@ func (sess *session) dispatchRPC(req jsonrpc.Request, urlCheck *mountURLInfo) (r
 		return ok(srv.localVersion()), nil
 	case "getUpdateStatus":
 		local := srv.localVersion()
+		local.SKU = "" // firmware reports it in getLocalVersion only
 		return ok(client.UpdateStatus{Local: local, Remote: local}), nil
 	default:
 		return notFound(), nil

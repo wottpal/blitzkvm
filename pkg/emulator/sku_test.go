@@ -11,7 +11,8 @@ import (
 )
 
 // The model shows before login (/device/status) and in getLocalVersion from
-// firmware 0.5.11 on; older firmware has no such field in either.
+// firmware 0.5.11 on, and not in getUpdateStatus; older firmware has no such
+// field anywhere.
 func TestDeviceReportsItsModel(t *testing.T) {
 	for _, tt := range []struct{ sku, status string }{
 		{"", `{"isSetup":true}`},
@@ -31,7 +32,15 @@ func TestDeviceReportsItsModel(t *testing.T) {
 			if got := strings.TrimSpace(string(body)); got != tt.status {
 				t.Errorf("/device/status = %s, want %s", got, tt.status)
 			}
-			version, err := connectClient(t, client.Config{BaseURL: srv.BaseURL()}).GetLocalVersion(context.Background())
+			c := connectClient(t, client.Config{BaseURL: srv.BaseURL()})
+			var update client.UpdateStatus
+			if err := c.Call(context.Background(), "getUpdateStatus", nil, &update); err != nil {
+				t.Fatal(err)
+			}
+			if update.Local.SKU != "" || update.Remote.SKU != "" {
+				t.Errorf("getUpdateStatus reports a model, which firmware doesn't: %+v", update)
+			}
+			version, err := c.GetLocalVersion(context.Background())
 			if err != nil {
 				t.Fatal(err)
 			}

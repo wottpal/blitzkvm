@@ -12,16 +12,16 @@ public struct DeviceModel: Equatable, Identifiable {
     public let id: String
     /// As the app shows it.
     public let name: String
-    /// What the SKUs its firmware reports start with.
-    let skuPrefixes: [String]
+    /// What its firmware reports: each SKU that takes the same builds. One
+    /// not listed gets no firmware until someone has checked that it does.
+    let skus: Set<String>
     /// `uname -m` on it: no build goes to another kind of processor.
     public let machine: String
     public let firmware: FirmwareLayout
 
-    /// jetkvm-v2 (eMMC) and jetkvm-v2-sdmmc take the same firmware. Not
-    /// JetKVM's Mini (jetkvm-mini-…), which is other hardware.
+    /// Not JetKVM's Mini (jetkvm-mini-…), which is other hardware.
     public static let jetKVM = DeviceModel(
-        id: "jetkvm", name: "JetKVM", skuPrefixes: ["jetkvm-v2"], machine: "armv7l",
+        id: "jetkvm", name: "JetKVM", skus: ["jetkvm-v2", "jetkvm-v2-sdmmc"], machine: "armv7l",
         firmware: FirmwareLayout(installed: "/userdata/jetkvm/bin/jetkvm_app", update: "/userdata/jetkvm/jetkvm_app.update",
                                  backup: "/userdata/jetkvm/jetkvm_app.backup"))
 
@@ -32,7 +32,15 @@ public struct DeviceModel: Equatable, Identifiable {
     /// none, and ran only on the JetKVM.
     public static func reporting(sku: String?) -> DeviceModel? {
         guard let sku, !sku.isEmpty else { return .jetKVM }
-        return all.first { $0.skuPrefixes.contains { sku.hasPrefix($0) } }
+        return all.first { $0.skus.contains(sku) }
+    }
+
+    /// Why a build for this model can't go onto a device, from the output of
+    /// `uname -m` there; nil when it can. The SKU is only what the firmware
+    /// says it runs on.
+    public func refusal(unameOutput: String) -> String? {
+        let found = unameOutput.trimmingCharacters(in: .whitespacesAndNewlines)
+        return found == machine ? nil : "This isn't a \(name) (its processor is \(found.isEmpty ? "unknown" : found)). Nothing was installed."
     }
 }
 

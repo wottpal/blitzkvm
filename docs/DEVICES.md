@@ -12,18 +12,20 @@ firmware gets installed and in what its hardware can do:
 
 - **What it is:** firmware reports its model (`sku`) in `/device/status` before login and in `getLocalVersion` after.
   `DeviceModel.reporting(sku:)` (`macos/Sources/JetKVMCore/DeviceModel.swift`) finds the entry in the registry. A
-  missing `sku` means a JetKVM: firmware before 0.5.11 doesn't report one, and ran nowhere else.
+  missing `sku` in an answer means a JetKVM: firmware before 0.5.11 doesn't report one, and ran nowhere else. A check
+  that fails says nothing, and nothing gets installed.
 - **What it can do:** `getFirmwareFeatures`, on any model. Never derive a feature from the model.
 - **Which firmware fits:** each build in `macos/Support/Firmware.json` names its `models`. One build can serve several
   models; different processors need different builds, which can share a release tag. An unknown model is offered none,
   and an install checks the device's processor (`uname -m`) before it uploads anything.
-- **Saved devices:** `devices.json` keeps keys and entries that this version doesn't know, so a device added with a
-  newer version survives an older one.
+- **Saved devices:** from 0.6.3 on, `devices.json` keeps keys and entries that the running version doesn't know, so a
+  device added with a newer version survives going back to an older one. Versions before 0.6.3 drop such keys on their
+  next save, and set the whole file aside when they can't read one entry.
 
 ## Adding a model
 
 1. Port the firmware with an SKU and a unique device ID of its own (PORTING.md).
-2. Add a `DeviceModel` to `DeviceModel.all`: name, SKU prefixes, `uname -m` and firmware paths.
+2. Add a `DeviceModel` to `DeviceModel.all`: name, its SKUs, `uname -m` and firmware paths.
 3. Pin its builds in `Firmware.json`. `testFirmwareManifest` fails until file names are unique per build
    (`FirmwareBuild.fileName` and `id` come from the tag alone, also in `macos/scripts/bundle-firmware.sh`), and
    `FORK_BINARY` names a single binary, so both need the model or processor added.
@@ -43,6 +45,7 @@ Left alone on purpose: each needs a second device's real values.
 | Colour | `VideoView.swift` treats the picture as BT.601, as the JetKVM's bridge delivers it | Its bridge's matrix, reported by the firmware or in `DeviceModel` |
 | Automatic quality | `pkg/session/autoquality.go`: levels and rates measured with the JetKVM's encoder | New measurements |
 | Installing | `JetKVMSetup.swift` (both targets): SSH through Developer Mode, `InstallGuard`, which relies on `/userdata/init.d` | From stock firmware: its SSH login and packages, and a rollback of its own |
+| Telling our firmware from stock | `FirmwareState.evaluate`: our build is the one that answers `getVideoEncoderParams` | A sign that doesn't depend on the video backend: a port without encoder control would read as stock |
 | Tailscale | 32-bit ARM download, `tailscale configure jetkvm`, `S22tailscale` | Its processor's download, and systemd instead |
 | USB link | MAC address in `pkg/hostlink` and `RemoteCore/HostLink.swift` | Nothing, if the firmware keeps it |
 | Texts | "JetKVM" in Device Settings, menus, the iPhone app | `DeviceModel.name` where a text means the device |
