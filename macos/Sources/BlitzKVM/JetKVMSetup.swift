@@ -46,6 +46,8 @@ final class JetKVMSetupModel: ObservableObject {
     private var tailscaleWatch: Task<Void, Never>?
     /// The login page was opened for this URL already.
     private var openedLogin: URL?
+    /// The Tailscale status is the firmware's own client's.
+    private var tailscaleIsBuiltin = false
 
     init(controller: DeviceWindowController) {
         self.controller = controller
@@ -122,7 +124,9 @@ final class JetKVMSetupModel: ObservableObject {
     private func checkTailscale() async {
         guard let engine = controller?.engine else { return }
         do {
-            let state = TailscaleState(try await engine.call("getTailscaleStatus", as: TailscaleStatus.self))
+            let status = try await engine.call("getTailscaleStatus", as: TailscaleStatus.self)
+            let state = TailscaleState(status)
+            tailscaleIsBuiltin = status.builtin == true
             tailscale.value = state
             tailscale.error = nil
             if case .running(let name) = state {
@@ -415,6 +419,19 @@ final class JetKVMSetupModel: ObservableObject {
             do {
                 tailscale.error = nil
                 tailscale.progress = "Starting the login…"
+                if tailscaleIsBuiltin {
+                    // The firmware's own client logs in under the JetKVM's
+                    // host name and reports the page itself.
+                    if let waiting {
+                        NSWorkspace.shared.open(waiting)
+                        openedLogin = waiting
+                    } else {
+                        try await controller.engine.call("loginTailscale", params: .object(["authKey": .string("")]))
+                    }
+                    tailscale.progress = nil
+                    watchTailscale()
+                    return
+                }
                 let shell = try await ensureShell()
                 if let waiting, try await loginHostname(shell) == hostname {
                     NSWorkspace.shared.open(waiting)

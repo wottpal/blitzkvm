@@ -50,7 +50,7 @@ generate-check: generate
 #   make layouts UPSTREAM=../kvm
 layouts:
 	@test -n "$(UPSTREAM)" || { echo "usage: make layouts UPSTREAM=../kvm" >&2; exit 2; }
-	$(GO) run ./scripts/genlayouts -upstream $(UPSTREAM) -ref "$$(git -C $(UPSTREAM) describe --always --tags)" > pkg/input/layouts_gen.go.tmp
+	$(GO) run ./scripts/genlayouts -upstream $(UPSTREAM) -ref "$$(git -C $(UPSTREAM) describe --always --tags)" > pkg/input/layouts_gen.go.tmp || { rm -f pkg/input/layouts_gen.go.tmp; exit 1; }
 	mv pkg/input/layouts_gen.go.tmp pkg/input/layouts_gen.go
 
 # Regenerate how a Mac types clipboard sync's installer on each layout, from

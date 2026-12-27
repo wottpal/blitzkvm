@@ -193,6 +193,9 @@ type USBDevices struct {
 	MassStorage   bool `json:"mass_storage"`
 	SerialConsole bool `json:"serial_console"`
 	Audio         bool `json:"audio"`
+	// Camera and Microphone: firmware 0.5.12 on.
+	Camera     bool `json:"camera,omitempty"`
+	Microphone bool `json:"microphone,omitempty"`
 	// Network is only understood by firmware with the (unreleased) USB
 	// network gadget; omitted unless set.
 	Network bool `json:"network,omitempty"`

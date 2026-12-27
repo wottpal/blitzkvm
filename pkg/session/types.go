@@ -54,6 +54,8 @@ type USBDevices struct {
 	MassStorage   bool
 	SerialConsole bool
 	Audio         bool
+	Camera        bool
+	Microphone    bool
 	Network       bool
 }
 

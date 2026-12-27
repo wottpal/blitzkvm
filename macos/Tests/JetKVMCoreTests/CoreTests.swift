@@ -854,6 +854,12 @@ final class JetKVMSetupTests: XCTestCase {
         XCTAssertEqual(try state(#"{"installed":true,"running":true,"backendState":"Running","self":{"hostName":"mac-mini-jetkvm","dnsName":"mac-mini-jetkvm.example.ts.net.","tailscaleIPs":["100.64.0.10"],"online":true,"os":"linux"}}"#),
                        .running("mac-mini-jetkvm.example.ts.net"))
         XCTAssertEqual(try state(#"{"installed":true,"running":true,"self":{"dnsName":"","tailscaleIPs":["100.64.0.10"]}}"#), .running("100.64.0.10"))
+        // Firmware with a client of its own says installed either way: while
+        // that one is off, there is still something to install.
+        XCTAssertEqual(try state(#"{"hasStoredState":false,"installed":true,"builtin":true,"enabled":false,"running":false}"#), .notInstalled)
+        XCTAssertEqual(try state(#"{"installed":true,"builtin":true,"enabled":true,"running":false,"backendState":"Starting"}"#), .builtinStopped)
+        XCTAssertEqual(try state(#"{"installed":true,"builtin":true,"enabled":true,"running":false,"backendState":"NeedsLogin"}"#), .needsLogin(nil))
+        XCTAssertEqual(try state(#"{"installed":true,"builtin":true,"enabled":true,"running":true,"self":{"dnsName":"kvm.example.ts.net."}}"#), .running("kvm.example.ts.net"))
     }
 
     func testTailscaleHostname() {

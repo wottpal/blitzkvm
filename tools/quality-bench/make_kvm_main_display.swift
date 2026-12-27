@@ -10,7 +10,7 @@ let displays = Array(ids.prefix(Int(count)))
 for d in displays {
     print("display \(d) vendor \(String(CGDisplayVendorNumber(d), radix: 16)) bounds \(CGDisplayBounds(d))\(CGDisplayIsMain(d) != 0 ? " main" : "")")
 }
-let isKVM = { (d: CGDirectDisplayID) in CGDisplayVendorNumber(d) == 0x28B4 } // EDID manufacturer "JET"
+let isKVM = { (d: CGDirectDisplayID) in [0x28B4, 0x0D24].contains(CGDisplayVendorNumber(d)) } // EDID manufacturer JET, CID from firmware 0.5.12 on
 let revert = CommandLine.arguments.contains("revert")
 guard let target = revert ? displays.first(where: { !isKVM($0) }) : displays.first(where: isKVM) else {
     print("no matching display; nothing changed")

@@ -27,7 +27,7 @@ Numbers and methods: [BENCHMARKS.md](BENCHMARKS.md).
 ## Requirements
 
 - A Mac with Apple silicon on macOS 14 or later (the app is arm64-only).
-- A JetKVM on firmware 0.5.9, 0.5.10 or 0.5.11, JetKVM's own build or the [BlitzKVM firmware](#blitzkvm-firmware). Tested with the JetKVM v2.
+- A JetKVM on firmware 0.5.9 to 0.5.12, JetKVM's own build or the [BlitzKVM firmware](#blitzkvm-firmware). Tested with the JetKVM v2.
 
 ## Install
 
@@ -50,7 +50,7 @@ The Devices window (⌘N) holds the device library: a name, an ordered list of a
 The setup badge on a device in the Devices window shows how far its JetKVM tab is (a dot per step, filled when done) as of the last check; every connection checks quietly, and a click on the badge connects and opens that tab. Edit… in the Devices window changes a device without connecting, its stored password too.
 - **Firmware:** the app ships two builds, so nothing is downloaded: the BlitzKVM firmware (recommended) and JetKVM's own latest release, both pinned by SHA-256 in `macos/Support/Firmware.json`. The row shows which runs (by the installed binary's hash). Its button installs the BlitzKVM build; its menu reinstalls either, switches to JetKVM's own, or restarts the JetKVM. Installing uploads the build next to the running app, checks it, and restarts the JetKVM, which moves it into place as it does an update (about a minute). The previous build stays as `/userdata/jetkvm/jetkvm_app.backup`, and a boot guard (the BlitzKVM firmware's `scripts/fork/install_guard.sh`) puts it back by itself if the new one doesn't answer within a few minutes of the restart, or the JetKVM keeps restarting, so an install over Tailscale can't strand the JetKVM. Device Settings takes the guard off once the new build has answered twice, 5 minutes apart, and the row says so if the guard had to go back. The BlitzKVM firmware doesn't update itself from 0.5.10-fork.1 on (the fork's D21), so JetKVM's next release no longer replaces it; earlier BlitzKVM builds were replaced by it while JetKVM's automatic updates were on (the default).
 - **Password:** set the JetKVM's first password (kept in your keychain), so not everyone who can reach it controls the computer. Its menu changes the password or turns it off.
-- **Tailscale:** Install downloads the current release for 32-bit ARM from pkgs.tailscale.com, checks it against its SHA-256, and installs it as `tailscale configure jetkvm` expects, so it starts at boot. The JetKVM doesn't restart. The kernel's `tun` module gives it a real `tailscale0` interface. Your browser opens to log in, and once the JetKVM is on the tailnet its name (e.g. `mac-mini-jetkvm.<tailnet>.ts.net`) is added to the device's addresses. Turn off key expiry for it in the admin console, or it drops off the tailnet when its key expires.
+- **Tailscale:** Install downloads the current release for 32-bit ARM from pkgs.tailscale.com, checks it against its SHA-256, and installs it as `tailscale configure jetkvm` expects, so it starts at boot. The JetKVM doesn't restart. Firmware from 0.5.12 on also has a Tailscale client of its own, off by default and managed in its web interface; while that one is on, the row shows it and doesn't offer another. The kernel's `tun` module gives it a real `tailscale0` interface. Your browser opens to log in, and once the JetKVM is on the tailnet its name (e.g. `mac-mini-jetkvm.<tailnet>.ts.net`) is added to the device's addresses. Turn off key expiry for it in the admin console, or it drops off the tailnet when its key expires.
 
 Installing uses SSH: the app turns on Developer Mode and adds its own key (`~/Library/Application Support/BlitzKVM/SSH/`) to the device's keys, keeping any others.
 
@@ -152,18 +152,18 @@ The BlitzKVM firmware is JetKVM's open-source firmware ([jetkvm/kvm](https://git
 
 - Encoder settings for desktop content and near-lossless refreshes of still screens (text 60 dB instead of 33 dB).
 - Keyframes on demand and a 60 s keyframe interval (a still screen costs 0.07 instead of 1.4 Mbit/s).
-- Encoding that overlaps the capture (12 ms less per frame) and client-driven region refreshes after typing.
+- Encoding that overlaps the capture (12 ms less per frame; JetKVM's own firmware does this after 0.5.12), timed by frame type, and client-driven region refreshes after typing.
 - Capture buffers for Match Window modes up to 4.19 megapixels, and no HDMI re-plug when its app restarts.
-- Opus stereo audio that sends nothing while the computer is silent.
+- Opus stereo audio that sends nothing while the computer is silent, and Opus for the microphone that JetKVM's web interface can share.
 - Wheel steps over HID-RPC and a 1 s cap on the input channel's retransmission timeout.
 - Frame pacing: large frames thin out to the link's rate instead of queueing in front of the next keystroke's echo, and quality changes cost no keyframe.
 - STUN servers for the app's own sessions, so it can reach the JetKVM past the Tailscale it runs itself.
-- Hardening: other websites can't reach the device through your browser (cross-site requests, DNS rebinding), malformed input can't crash it, and secrets stay out of its logs.
+- Hardening: malformed input can't crash it, password guesses run one at a time, keystrokes stay out of its logs, and an API token (JetKVM's access for scripts and AI agents) can't turn approvals or the USB link on or off. What it had against other websites is part of JetKVM's own firmware now.
 - A switch, in Device Settings › JetKVM, that turns off the web interface for browsers while this app keeps connecting.
 - An opt-in USB network link to the computer, for clipboard sync. The device runs its own network stack there, so none of its services (web interface, SSH) is reachable from the computer over the cable; while remote approvals are on, one port there takes the computer's approval daemon, which speaks only the approval protocol.
 - The approval broker for remote approvals (D20): it checks signatures, offers requests to your devices, and clicks or types for an approved screen request with the session's input blocked and no key in its logs.
 
-Install it from Device Settings › JetKVM (one button; the previous build stays on the device as a backup), and switch back to JetKVM's own release from the same menu. From 0.5.10-fork.1 on the BlitzKVM firmware doesn't update itself (the fork's D21), so JetKVM's automatic updates no longer replace it; it follows JetKVM's releases with its own (0.5.11-fork.2 carries JetKVM 0.5.11). Installing any firmware other than JetKVM's own is at your own risk.
+Install it from Device Settings › JetKVM (one button; the previous build stays on the device as a backup), and switch back to JetKVM's own release from the same menu. From 0.5.10-fork.1 on the BlitzKVM firmware doesn't update itself (the fork's D21), so JetKVM's automatic updates no longer replace it; it follows JetKVM's releases with its own (0.5.12-fork.1 carries JetKVM 0.5.12 and its development up to 27 December 2026). Installing any firmware other than JetKVM's own is at your own risk.
 
 ## Privacy and security
 
@@ -229,7 +229,7 @@ Run root targets from the repository root and macOS targets with `make -C macos 
 | `make generate` | Regenerates the enumer files (`*_enums.go`) |
 | `make generate-check` | Regenerates, then fails if `git diff` is not empty, so it also fails on any uncommitted change |
 | `make check` | What CI runs (`.github/workflows/ci.yml`): vet, generate-check, race tests, timing tests, govulncheck, OpenH264 tests, Swift tests |
-| `make layouts UPSTREAM=../kvm` | Regenerates `pkg/input/layouts_gen.go` from a `jetkvm/kvm` checkout |
+| `make layouts UPSTREAM=../kvm` | Regenerates `pkg/input/layouts_gen.go` from a `jetkvm/kvm` checkout up to 0.5.11 (0.5.12 moved its layouts to another format, which the generator refuses) |
 | `make emulator` | Runs the emulator on `http://127.0.0.1:8080` (no password); `go run ./test/emulator-serve --approvals` adds D20's broker, its host link at `127.0.0.1:4023` |
 | `go -C approval test -race ./...` | The approval protocol and broker (run it with `GOTOOLCHAIN=go1.26.10` too: the firmware's Go) |
 | `swift test --package-path apple/ApprovalKit` | ApprovalKit, incl. the protocol vectors |
@@ -239,7 +239,7 @@ Run root targets from the repository root and macOS targets with `make -C macos 
 | `npm --prefix relay ci && npm --prefix relay test` | The relay (Workers runtime, APNs mocked) |
 | `make -C macos app` | Builds and signs `macos/build/BlitzKVM.app`; a signed build is also copied to `~/Downloads` |
 | `make -C macos firmware` | Bundles the firmware builds Device Settings installs, pinned by SHA-256 in `macos/Support/Firmware.json`: the BlitzKVM build from `FORK_BINARY` (default: `bin/jetkvm_app` of a [wottpal/kvm](https://github.com/wottpal/kvm) clone next to this repository), and JetKVM's own release from its GitHub release (downloaded once into `macos/build/firmware-cache`). `make app` runs it; a build whose binary is missing is left out |
-| `make -C macos licenses` | Assembles `macos/build/licenses/Licenses.txt` (BlitzKVM › Licenses…): BlitzKVM's license, FSR's, the Go standard library's and every Go module the helper links (from the module cache), and the bundled firmware's GPL-2.0 with its source links, libopus and LVGL. `make app` runs it |
+| `make -C macos licenses` | Assembles `macos/build/licenses/Licenses.txt` (BlitzKVM › Licenses…): BlitzKVM's license, FSR's, the Go standard library's and every Go module the helper links (from the module cache), and the bundled firmware's GPL-2.0 with its source links, libopus, LVGL and BoringSSL. `make app` runs it |
 | `make -C macos test` | Swift unit tests |
 | `make -C macos selftest` | End to end: the app against the emulator (video, injected input, helper crash recovery) |
 | `make -C macos selftest-extras` | End to end over http and https: virtual media (upload, mount, eject, delete), serial console, address probing with certificate pins |
@@ -293,7 +293,7 @@ Invariants that changes must keep:
 Mandatory:
 
 1. **Never send keyboard or mouse input to, change settings on, or reboot a real JetKVM whose target is the machine you are working on.** Keystrokes would type into your own session. Use `--view-only` against it. Live Go tests run whenever `JETKVM_BASE_URL` is set and they send key presses; settings changes and reboots are additionally gated by `JETKVM_LIVE_ALLOW_SETTING_MUTATIONS=1` and `JETKVM_LIVE_ALLOW_DISRUPTIVE=1`. Do not set these for that device.
-2. **Base claims about device behaviour on the firmware source** (`jetkvm/kvm` at the release you target, for example tag `release/0.5.11`, and [wottpal/kvm](https://github.com/wottpal/kvm) for the BlitzKVM build, whose `FORK.md` › Base names its upstream release), with file references. When the emulator and firmware disagree, fix the emulator to match the firmware; never shape the emulator around the client.
+2. **Base claims about device behaviour on the firmware source** (`jetkvm/kvm` at the release you target, for example tag `release/0.5.12`, and [wottpal/kvm](https://github.com/wottpal/kvm) for the BlitzKVM build, whose `FORK.md` › Base names its upstream release), with file references. When the emulator and firmware disagree, fix the emulator to match the firmware; never shape the emulator around the client.
 3. **Change the engine IPC on both sides at once:** `pkg/engineipc/engineipc.go` and `macos/Sources/JetKVMCore/EngineProtocol.swift`.
 4. **Do not edit generated files by hand:** `*_enums.go` (run `make generate`) and `pkg/input/layouts_gen.go` (run `make layouts UPSTREAM=…`). `pkg/emulator/params.go` mirrors upstream `rpcHandlers` parameter lists for release 0.5.9; it was extracted with a one-off script that is not committed, so update it from upstream `jsonrpc.go` when targeting a new firmware.
 5. **Regi** (AGPL-3.0, another JetKVM client) is learn-only: never read its source while implementing, and never copy from it.
@@ -374,6 +374,7 @@ Where things live:
 - **No sound:** the remote computer plays to another output. Choose the JetKVM there (a Mac lists it as "Playback Inactive" in System Settings › Sound › Output), and check View › Play Audio.
 - **Emulator-backed tests time out in ICE:** set `ICELoopbackOnly: true` on both the emulator config and the client or session config.
 - **`make generate-check` fails right after editing:** expected. It requires a clean tree; commit first or run the other `check` steps directly.
+- **"This JetKVM has no password and doesn't answer to this name":** without a password, firmware after 0.5.12 answers only to its IP address and names it knows as its own (its host name, those of its DHCP lease, Tailscale and NetBird), so that no website can reach it through a browser under another name. Use the IP address, set a password, or add the name in the JetKVM's web interface (Settings › Password and HTTPS).
 - **A device shows "not reachable" although it is up, and it uses https:** its certificate may have changed. Choose Try Anyway to see the certificate alert and decide whether to trust the new one.
 - **Screenshots of app windows come out empty or fail:** the capturing process needs Screen Recording permission.
 - **staticcheck:** not used. It cannot read go1.27 export data yet.

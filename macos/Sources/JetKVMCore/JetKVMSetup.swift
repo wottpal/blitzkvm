@@ -104,6 +104,11 @@ public struct TailscaleStatus: Decodable, Equatable {
     public var running: Bool
     public var backendState: String?
     public var authURL: String?
+    /// Firmware from 0.5.12 on has a Tailscale client of its own, which
+    /// counts as installed whether or not it is enabled (jetkvm/kvm#1798).
+    /// A separately installed Tailscale goes first.
+    public var builtin: Bool?
+    public var enabled: Bool?
     public var node: Node?
 
     public struct Node: Decodable, Equatable {
@@ -119,7 +124,7 @@ public struct TailscaleStatus: Decodable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case installed, running, backendState, authURL
+        case installed, running, backendState, authURL, builtin, enabled
         case node = "self"
     }
 
@@ -139,16 +144,22 @@ public enum TailscaleState: Equatable {
     case needsLogin(URL?)
     /// Installed but not up (the daemon's backend state).
     case stopped(String)
+    /// The firmware's own client is enabled but not up; its web interface
+    /// manages it. Installing another next to it would have the two fight
+    /// over the same interface.
+    case builtinStopped
     /// On the tailnet under this name (MagicDNS, else its address).
     case running(String)
 
     public init(_ status: TailscaleStatus) {
-        if !status.installed {
+        if !status.installed || (status.builtin == true && status.enabled != true) {
             self = .notInstalled
         } else if status.running, let name = status.reachableName {
             self = .running(name)
         } else if status.backendState == "NeedsLogin" {
             self = .needsLogin(status.authURL.flatMap { $0.isEmpty ? nil : URL(string: $0) })
+        } else if status.builtin == true {
+            self = .builtinStopped
         } else {
             self = .stopped(status.backendState ?? "")
         }

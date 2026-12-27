@@ -7,6 +7,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"flag"
 	"fmt"
 	"go/format"
@@ -49,6 +50,11 @@ func main() {
 	files, err := filepath.Glob(filepath.Join(src, "keyboardLayouts", "*.ts"))
 	if err != nil {
 		fail(err)
+	}
+	if len(files) == 0 {
+		// jetkvm/kvm#1859 (0.5.12) moved them to internal/keyboard/layouts/*.json,
+		// key to characters, with other files for macOS and Linux computers.
+		fail(errors.New("no layouts in ui/src/keyboardLayouts/*.ts: this generator reads upstream up to 0.5.11"))
 	}
 	sort.Strings(files)
 

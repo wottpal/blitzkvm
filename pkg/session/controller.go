@@ -535,6 +535,8 @@ func (c *Controller) SetUSBDevices(devices USBDevices) error {
 			MassStorage:   devices.MassStorage,
 			SerialConsole: devices.SerialConsole,
 			Audio:         devices.Audio,
+			Camera:        devices.Camera,
+			Microphone:    devices.Microphone,
 			Network:       devices.Network,
 		})
 	}, func(ctx context.Context) (bool, error) {
@@ -687,6 +689,8 @@ func (c *Controller) GetUSBDevices(ctx context.Context) (USBDevices, error) {
 		MassStorage:   devices.MassStorage,
 		SerialConsole: devices.SerialConsole,
 		Audio:         devices.Audio,
+		Camera:        devices.Camera,
+		Microphone:    devices.Microphone,
 		Network:       devices.Network,
 	}, nil
 }

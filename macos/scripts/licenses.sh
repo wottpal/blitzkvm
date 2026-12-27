@@ -62,13 +62,15 @@ section() { printf '\n## %s\n\n' "$1"; }
 		esac
 		i=$((i + 1))
 	done
-	printf '\nBoth include LVGL (MIT), the BlitzKVM build also libopus (BSD); the licenses of the Go modules they contain are in their source trees.\n'
+	printf '\nBoth include LVGL (MIT) and BoringSSL (Apache 2.0), the BlitzKVM build also libopus (BSD); the licenses of the Go modules they contain are in their source trees.\n'
 	section "GNU General Public License, version 2"
 	cat "$macos/Support/Licenses/GPL-2.0.txt"
 	section "libopus"
 	cat "$macos/Support/Licenses/libopus.txt"
 	section "LVGL"
 	cat "$macos/Support/Licenses/LVGL.txt"
+	section "BoringSSL"
+	cat "$macos/Support/Licenses/BoringSSL.txt"
 } > "$tmp"
 mv "$tmp" "$out"
 echo "licenses: $(grep -c '^## ' "$out") sections in $out"

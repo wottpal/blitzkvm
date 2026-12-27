@@ -264,6 +264,9 @@ struct DeviceSettingsView: View {
         case .stopped?:
             content = RowContent(detail: "Installed, but not running", note: "Reinstalling starts it again.",
                                  action: .init(title: "Reinstall…", perform: install.perform))
+        case .builtinStopped?:
+            content = RowContent(detail: "Built into the firmware, not connected",
+                                 note: "Turn it on in the JetKVM's web interface, under Settings › Tailscale.")
         case .running(let name)?:
             content = RowContent(detail: name,
                                  note: "Turn off its key expiry in the [admin console](https://login.tailscale.com/admin/machines).",

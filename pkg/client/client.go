@@ -493,6 +493,8 @@ func (c *Client) connect(ctx context.Context) error {
 			if _, statusErr := c.authClient.GetDeviceStatus(ctx, c.cfg.BaseURL); statusErr != nil {
 				return fmt.Errorf("%w: no JetKVM answers (%v)", ErrDeviceMismatch, statusErr)
 			}
+		case errors.As(err, &authErr) && authErr.StatusCode == http.StatusMisdirectedRequest:
+			return errUnknownName
 		default:
 			return fmt.Errorf("verify device identity: %w", err)
 		}
@@ -665,6 +667,13 @@ func (c *Client) connect(ctx context.Context) error {
 	return nil
 }
 
+// errUnknownName: without a password, firmware after 0.5.12 answers only
+// requests to its IP address and its own names with anything but a 421
+// (jetkvm/kvm#1934), so that no website can reach it through a browser under
+// a name of its own.
+var errUnknownName = errors.New("this JetKVM has no password and doesn't answer to this name: " +
+	"use its IP address, set a password, or add the name in its web interface (Settings, Password and HTTPS)")
+
 // openSignaling dials the signaling socket, logging in first only if the
 // device rejects the current cookie, and reads the device metadata.
 func (c *Client) openSignaling(ctx context.Context) (*websocket.Conn, error) {
@@ -682,6 +691,9 @@ func (c *Client) openSignaling(ctx context.Context) (*websocket.Conn, error) {
 		}
 	}
 	if err != nil {
+		if resp != nil && resp.StatusCode == http.StatusMisdirectedRequest {
+			return nil, errUnknownName
+		}
 		if resp != nil {
 			return nil, fmt.Errorf("signaling: %s: %w", resp.Status, err)
 		}
