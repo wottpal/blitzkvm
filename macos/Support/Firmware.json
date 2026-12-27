@@ -2,9 +2,9 @@
   "builds": [
     {
       "kind": "blitzkvm",
-      "tag": "release/0.5.11-fork.2",
-      "sha256": "02e6175537f7b54418b70161bb143502913512d70c31328938b8bd2424c51116",
-      "size": 37139000,
+      "tag": "release/0.5.12-fork.1",
+      "sha256": "6102c17a3ea3b9cad061ee1df608764d1bb32a78e5c5241121d214dd249318a5",
+      "size": 66156900,
       "features": [
         "hidrpcWheel",
         "refreshRegions",
@@ -19,10 +19,10 @@
     },
     {
       "kind": "stock",
-      "tag": "release/0.5.11",
-      "sha256": "80f5b5dc23ec6324322f02ca920572686c8711396d590eba0d77d4588f17aa45",
-      "size": 32779220,
-      "url": "https://github.com/jetkvm/kvm/releases/download/release/0.5.11/jetkvm_app"
+      "tag": "release/0.5.12",
+      "sha256": "d60027594d3dd44b0054e17346437be3f07c23ad1aebe2b768ee8c27e7374f85",
+      "size": 45656228,
+      "url": "https://github.com/jetkvm/kvm/releases/download/release/0.5.12/jetkvm_app"
     }
   ]
 }
