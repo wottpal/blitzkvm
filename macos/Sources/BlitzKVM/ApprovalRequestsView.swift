@@ -86,6 +86,9 @@ private struct RequestView: View {
     @State private var error: String?
     @State private var showsDetails = false
     @State private var showsAll = false
+    /// The whole text showed a moment ago: a double click on Show All
+    /// doesn't approve it unread.
+    @State private var justShown = false
     @State private var hovers = false
 
     private var s: ApprovalSummary { request.summary }
@@ -288,8 +291,16 @@ private struct RequestView: View {
     // MARK: The answers
 
     /// Part of the command is hidden: it can't be approved unread.
-    private var hidesText: Bool {
-        !typing && !showsAll && SubjectText.lines(s.title, mono: s.kind != Kind.confirm) > C.lines
+    private var hidesText: Bool { !typing && !showsAll && textLines > C.lines }
+    private var textLines: Int { SubjectText.lines(s.title, mono: s.kind != Kind.confirm) }
+
+    private func showAll() {
+        showsAll = true
+        justShown = true
+        Task {
+            try? await Task.sleep(for: .milliseconds(700))
+            justShown = false
+        }
     }
 
     private var answers: some View {
@@ -333,14 +344,21 @@ private struct RequestView: View {
                         .disabled(hidesText)
                         .help("Approves this, and for 10 minutes the same user's requests of this kind from the same terminal without asking.")
                 }
-                Button { approve(grant: false) } label: {
-                    Label("Approve", systemImage: "touchid").frame(minWidth: 72)
+                if hidesText {
+                    // The way to Approve, in its place: a greyed out Approve
+                    // looked like a panel that takes no clicks.
+                    Button("Show All \(textLines) Lines") { showAll() }
+                        .buttonStyle(.borderedProminent)
+                } else {
+                    Button { approve(grant: false) } label: {
+                        Label("Approve", systemImage: "touchid").frame(minWidth: 72)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(s.password.map { !$0.stored && typed.isEmpty } ?? false)
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(hidesText || (s.password.map { !$0.stored && typed.isEmpty } ?? false))
             }
             .controlSize(.large)
-            .disabled(busy || settling)
+            .disabled(busy || settling || justShown)
         }
         .padding(12)
         .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
