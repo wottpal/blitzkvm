@@ -367,7 +367,7 @@ final class DaemonMatrixTests: DaemonCase {
         XCTAssertEqual(try waitDone(second).ok, true)
         let click = try XCTUnwrap(broker.messages("step").first?.step?.click)
         XCTAssertEqual(click.x, (440 + 400 - 77) / 1280, accuracy: 1e-9)
-        XCTAssertEqual(click.y, (187 + 346 - 61) / 720, accuracy: 1e-9)
+        XCTAssertEqual(click.y, (187 + 346 - 40) / 720, accuracy: 1e-9)
     }
 
     /// Finding 2 (c): the agent saw the prompt's window go and come back
@@ -505,7 +505,7 @@ final class DaemonMatrixTests: DaemonCase {
         unseen.alpha = 0
         var tall = prompt
         tall.number = 83
-        tall.h = 470
+        tall.h = 560
         // A prompt of a 1Password process that isn't the app (a helper
         // with another identifier), and some app's menu of a prompt's size
         // (menus are at the same layer): the first is worth a line.
@@ -519,7 +519,7 @@ final class DaemonMatrixTests: DaemonCase {
         let menu = WindowFact(number: 85, pid: 5001, owner: "Terminal", bundle: "com.apple.Terminal", layer: 101, x: 10, y: 10, w: 380, h: 340, alpha: 1)
         agent.facts = AgentFacts(windows: [unseen, tall, helpers, menu], display: display)
         waitLog("onepassword: 1Password's window 81 (pid 7000) 400×346 at 552,301, transparent isn't a prompt")
-        waitLog("onepassword: 1Password's window 83 (pid 7000) 400×470 at 552,301 isn't a prompt (400×346 or 400×402, 15 % either way, visible): not asking")
+        waitLog("onepassword: 1Password's window 83 (pid 7000) 400×560 at 552,301 isn't a prompt (400 wide, 15 % either way, 294 to 520 high, visible): not asking")
         waitLog("onepassword: window 84 (pid 7100) 400×346 at 552,301 looks like 1Password's, but its owner is signed developer:2BUA8C4S2C as com.1password.helper, not as 1Password's app: ignored")
         settle()
         XCTAssertTrue(broker.asked.isEmpty)

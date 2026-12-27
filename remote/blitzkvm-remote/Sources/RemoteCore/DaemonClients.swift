@@ -54,7 +54,6 @@ extension Daemon {
         if agent === c {
             agent = nil
             facts = nil
-            lastOtherApp = nil
             let waiters = refreshWaiters.values
             refreshWaiters.removeAll()
             waiters.forEach { $0() }
@@ -81,7 +80,6 @@ extension Daemon {
                     f?.keyMap = nil
                 }
                 facts = f
-                if let front = f?.frontmost, Holders.isUserApp(front) { lastOtherApp = front }
                 factsCount += 1
                 if let seq = m.seq, let waiter = refreshWaiters.removeValue(forKey: seq) { waiter() }
                 // A prompt that just came up is asked for now, not with
@@ -224,9 +222,7 @@ extension Daemon {
         }
         if let old = agent, old !== c {
             old.conn.close()
-            // Another session's apps (fast user switching) aren't this one's.
             facts = nil
-            lastOtherApp = nil
         }
         c.isAgent = true
         agent = c

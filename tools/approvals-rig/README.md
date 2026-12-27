@@ -90,7 +90,7 @@ Notes:
 
 - **`index.html`:** one page that needs nothing else (styles, script and pictures are in it). A summary table (scenario, result, the three times, total, display size, note), then per scenario its checks, each request, what the rig did, the commands with their output, and the remote log's lines of that time. A click on a picture opens it large; ← and → step through all pictures.
 - **`report.json`:** the same, for programs (`rig.Report`).
-- **Pictures:** each request's JPEG as the JetKVM sent it, and for 1Password a `-marked` copy at twice the size with the reported window and the places the remote side clicks (the Authorize button for a one- and a two-line requester; for a locked prompt also the title and the password field) outlined. The click points mirror `OnePassword.buttonInsets` and `focusSpots` in RemoteCore's `Facts.swift`; a test fails when they differ.
+- **Pictures:** each request's JPEG as the JetKVM sent it, and for 1Password a `-marked` copy at twice the size with the reported window and the places the remote side clicks (the Authorize button and the second try above it; for a locked prompt also the title and the password field) outlined. The click points mirror `OnePassword.buttonInsets` and `focusSpots` in RemoteCore's `Facts.swift`; a test fails when they differ.
 - **`remote.log`, `remote-agent.log`:** with `--collect-logs`.
 
 Per request, with millisecond times on this Mac's clock: the trigger (when its script started on the remote Mac); when the request came on each route; kind, title, detail, evidence (window, display, secure input, locked); the picture and its sizes; the decision; every status with its note; the final state; the command's exit status and duration.

@@ -32,12 +32,12 @@ final class ScreenMatrixTests: XCTestCase {
         static let authorizeSecondPlace = 5.0
         /// Two clicks, 2 s each, and it gives up.
         static let promptStays = 7.0
-        /// Clicks on the title and the field (2 s each at most), the
+        /// 1Password to the front, a click on the title, one on the field, the
         /// password (50 ms a stroke), Return, 5 s for 1Password to take it,
         /// 2 s for the prompt to go, then the two places of the button.
-        static let lockedPrompt = 6.0
-        static let lockedPromptWrongPassword = 10.0
-        static let lockedPromptThenButton = 13.0
+        static let lockedPrompt = 8.5
+        static let lockedPromptWrongPassword = 12.0
+        static let lockedPromptThenButton = 15.0
         /// The password, Return, and the dialog lets go (0.25 s).
         static let dialog = 4.0
         /// ... or keeps the keyboard for the 5 s it gets.
@@ -56,9 +56,9 @@ final class ScreenMatrixTests: XCTestCase {
 
     /// The ask's plan, from the prompt as the agent reports it (with when it
     /// first saw the window).
-    func plan(_ p: PromptModel, in sim: Sim, secret: Bool = false, other: AppRef? = nil) -> ScreenPlan {
+    func plan(_ p: PromptModel, in sim: Sim, secret: Bool = false) -> ScreenPlan {
         ScreenPlan(kind: Kind.onePassword, window: sim.seen(p.number), display: sim.display, hasSecret: secret,
-                   previousApp: Sim.terminal, otherApp: other, consoleUID: 501)
+                   previousApp: Sim.terminal, consoleUID: 501)
     }
 
     func dialogPlan(_ d: DialogModel, in sim: Sim, bound: Bool = true, secret: Bool = true) -> ScreenPlan {
@@ -112,57 +112,60 @@ final class ScreenMatrixTests: XCTestCase {
 
     // MARK: 1Password, unlocked
 
-    /// Every display, every place, a one-, two- and three-line requester, a
-    /// quick and a slow agent: the click is on the Authorize button, 77 pt
-    /// from the window's right and 61 pt (one line) or 40 pt (two or three
-    /// lines, after one click on the panel above it) from its bottom. Never
-    /// a key, and never a click in the window's transparent margin.
+    /// Every display that holds it, every place, the CLI's and the SSH
+    /// agent's prompt with one, two and three lines, a quick and a slow
+    /// agent: the first click is on the Authorize button, 77 pt from the
+    /// window's right and 40 pt from its bottom. Never a key, never the SSH
+    /// agent's "for all applications".
     func testAuthorizeOnEveryDisplayAndPlace() {
         var runs = 0
         for d in Self.displays {
-            for lines in [PromptModel.Lines.one, .two, .three] {
-                let h = PromptModel.height(locked: false, lines: lines)
-                for place in Self.places(d, w: 400, h: h) {
-                    for latency in [0.01, 0.4] {
-                        let context = "\(Int(d.w))×\(Int(d.h)) \(place.name), \(lines), agent \(latency) s"
-                        let sim = Sim()
-                        sim.display = d
-                        sim.agent.latency = latency
-                        let p = PromptModel(sim, x: place.x, y: place.y, lines: lines)
-                        let run = drive(sim, plan(p, in: sim))
-                        assertDone(run, "authorized", in: sim, within: lines == .one ? Budget.authorize : Budget.authorizeSecondPlace, context)
-                        XCTAssertTrue(p.authorized, context)
-                        XCTAssertEqual(p.hits, lines == .one ? [.authorize] : [.body, .authorize], context)
-                        assertClick(sim.clicks[at: 0], window: 81, at: 400 - 77, h - 61, on: d, context)
-                        if lines != .one { assertClick(sim.clicks[at: 1], window: 81, at: 400 - 77, h - 40, on: d, context) }
-                        XCTAssertTrue(sim.keys.isEmpty, "\(context): no key for the authorize prompt, least of all Return")
-                        XCTAssertEqual(sim.activated, [Sim.terminal], context)
-                        XCTAssertEqual(sim.violations(prompts: [81]), [], context)
-                        runs += 1
+            for source in [PromptModel.Source.cli, .ssh] {
+                for lines in [PromptModel.Lines.one, .two, .three] {
+                    let h = PromptModel.height(locked: false, lines: lines, source: source)
+                    guard h <= d.h else { continue }
+                    for place in Self.places(d, w: 400, h: h) {
+                        for latency in [0.01, 0.4] {
+                            let context = "\(Int(d.w))×\(Int(d.h)) \(place.name), \(source), \(lines), agent \(latency) s"
+                            let sim = Sim()
+                            sim.display = d
+                            sim.agent.latency = latency
+                            let p = PromptModel(sim, x: place.x, y: place.y, lines: lines, source: source)
+                            let run = drive(sim, plan(p, in: sim))
+                            assertDone(run, "authorized", in: sim, within: Budget.authorize, context)
+                            XCTAssertTrue(p.authorized && !p.forAllApplications, context)
+                            XCTAssertEqual(p.hits, [.authorize], context)
+                            assertClick(sim.clicks[at: 0], window: 81, at: 400 - 77, h - 40, on: d, context)
+                            XCTAssertTrue(sim.keys.isEmpty, "\(context): no key for the authorize prompt, least of all Return")
+                            XCTAssertEqual(sim.activated, [Sim.terminal], context)
+                            XCTAssertEqual(sim.violations(prompts: [81]), [], context)
+                            runs += 1
+                        }
                     }
                 }
             }
         }
-        XCTAssertEqual(runs, 8 * 9 * 3 * 2)
+        XCTAssertEqual(runs, (8 * 6 - 1) * 9 * 2, "all but the SSH agent's three lines on 640×400")
     }
 
-    /// S7: the first click only brings 1Password to the front. With a
-    /// two-line requester the second click authorizes; with one line it
-    /// lands on the panel, and there is no third (finding 2): the approval
-    /// fails, and the prompt is asked for once more.
+    /// S7: the first click only brings 1Password to the front. With the
+    /// button 61 pt up (a 1Password from before) the second click
+    /// authorizes; otherwise it lands on the panel, and there is no third
+    /// (finding 2): the approval fails, and the prompt is asked for once more.
     func testAuthorizeWhenTheFirstClickOnlyActivates() {
-        for lines in [PromptModel.Lines.one, .two] {
+        for up in [38.5, 61] {
             let sim = Sim()
             sim.agent.latency = 0.4
-            let p = PromptModel(sim, centeredOn: sim.display, lines: lines)
+            let p = PromptModel(sim, centeredOn: sim.display)
             p.firstClickOnlyActivates = true
+            p.buttonUp = up
             let run = drive(sim, plan(p, in: sim))
-            if lines == .one {
+            if up < 61 {
                 assertFailed(run, "the 1Password prompt is still there", in: sim, within: Budget.promptStays)
                 XCTAssertTrue(run.report.again)
                 XCTAssertEqual(p.hits, [.activation, .body])
             } else {
-                assertDone(run, "authorized", in: sim, within: Budget.authorizeSecondPlace, "\(lines)")
+                assertDone(run, "authorized", in: sim, within: Budget.authorizeSecondPlace)
                 XCTAssertEqual(p.hits, [.activation, .authorize])
             }
             XCTAssertTrue(sim.keys.isEmpty)
@@ -203,9 +206,9 @@ final class ScreenMatrixTests: XCTestCase {
                 assertDone(run, "authorized", in: sim, within: Budget.authorizeSecondPlace, name)
                 XCTAssertEqual(p.hits.last, .authorize, name)
                 let last = sim.clicks.last
-                assertClick(last, window: 81, at: now.w - 77, now.h - (lines == .one ? 61 : 40), on: sim.display, name)
+                assertClick(last, window: 81, at: now.w - 77, now.h - 40, on: sim.display, name)
                 XCTAssertEqual(last?.x ?? -1, now.x + now.w - 77, accuracy: 0.2, "\(name): on the screen")
-                XCTAssertEqual(last?.y ?? -1, now.y + now.h - (lines == .one ? 61 : 40), accuracy: 0.2, "\(name): on the screen")
+                XCTAssertEqual(last?.y ?? -1, now.y + now.h - 40, accuracy: 0.2, "\(name): on the screen")
                 XCTAssertEqual(sim.violations(prompts: [81]), [], name)
             }
         }
@@ -218,7 +221,7 @@ final class ScreenMatrixTests: XCTestCase {
         let d = ApprovalKit.Size(w: 1504, h: 948)
         let places: [(String, Double, Double)] = [
             ("partly off the left", -10, 301), ("partly off the right", 1110, 301), ("partly off the top", 552, -1),
-            ("partly off the bottom", 552, 603), ("on a display to the left", -1200, 300), ("on a display to the right", 1504 + 300, 200),
+            ("partly off the bottom", 552, 624), ("on a display to the left", -1200, 300), ("on a display to the right", 1504 + 300, 200),
             ("on a display above", 552, -700), ("on a display below", 552, 948 + 100),
         ]
         for (name, x, y) in places {
@@ -230,10 +233,11 @@ final class ScreenMatrixTests: XCTestCase {
             XCTAssertTrue(sim.steps.isEmpty, "\(name): nothing goes to the JetKVM")
             XCTAssertTrue(sim.activated.isEmpty, name)
         }
-        // The locked prompt is 402 pt high: the smallest display can't hold it.
+        // The locked prompt is 402 pt high with two lines: the smallest
+        // display can't hold it.
         let sim = Sim()
         sim.display = .init(w: 640, h: 400)
-        let p = PromptModel(sim, centeredOn: sim.display, locked: true)
+        let p = PromptModel(sim, centeredOn: sim.display, lines: .two, locked: true)
         sim.secret = p.password
         let run = drive(sim, plan(p, in: sim, secret: true))
         assertFailed(run, "the 1Password prompt isn't on the main display", in: sim, within: 1)
@@ -285,52 +289,45 @@ final class ScreenMatrixTests: XCTestCase {
 
     // MARK: 1Password, locked
 
-    /// Every display that holds it, every place, both requesters: a click
-    /// on the title (200, 44) gives the password field the keyboard, the
-    /// password goes in stroke by stroke, Return, and 1Password authorizes.
+    /// Every display that holds it, every place, both sources, a prompt
+    /// that leaves the app in front where it is and one that brings 1Password
+    /// there: a click on the title (200, 44) takes the keyboard from the
+    /// password field, one on the field (320, 104 from the bottom) brings it
+    /// back, and the password goes in stroke by stroke with 1Password in
+    /// front, Return, and 1Password authorizes.
     func testLockedPromptOnEveryDisplayAndPlace() {
-        for d in Self.displays where d.h >= 402 {
-            for place in Self.places(d, w: 400, h: 402) {
+        for d in Self.displays {
+            for source in [PromptModel.Source.cli, .ssh] {
                 for lines in [PromptModel.Lines.one, .two] {
-                    let context = "\(Int(d.w))×\(Int(d.h)) \(place.name), \(lines)"
-                    let sim = Sim()
-                    sim.display = d
-                    sim.agent.latency = 0.4
-                    let p = PromptModel(sim, x: place.x, y: place.y, lines: lines, locked: true)
-                    sim.secret = p.password
-                    let run = drive(sim, plan(p, in: sim, secret: true))
-                    assertDone(run, "unlocked 1Password and authorized", in: sim, within: Budget.lockedPrompt, context)
-                    XCTAssertEqual(p.hits, [.title], context)
-                    assertClick(sim.clicks[at: 0], window: 81, at: 200, 44, on: d, context)
-                    XCTAssertEqual(sim.strokes, strokes(p.password) + [Self.returnKey], context)
-                    XCTAssertTrue(p.unlocked && p.authorized, context)
-                    XCTAssertEqual(sim.activated, [Sim.terminal], context)
-                    XCTAssertEqual(sim.violations(prompts: [81]), [], context)
+                    let h = PromptModel.height(locked: true, lines: lines, source: source)
+                    guard h <= d.h else { continue }
+                    for place in Self.places(d, w: 400, h: h) {
+                        for activates in [false, true] {
+                            let context = "\(Int(d.w))×\(Int(d.h)) \(place.name), \(source), \(lines), brings 1Password to the front \(activates)"
+                            let sim = Sim()
+                            sim.display = d
+                            sim.agent.latency = 0.4
+                            let p = PromptModel(sim, x: place.x, y: place.y, lines: lines, locked: true, source: source)
+                            p.activates = activates
+                            sim.secret = p.password
+                            let run = drive(sim, plan(p, in: sim, secret: true))
+                            assertDone(run, "unlocked 1Password and authorized", in: sim, within: Budget.lockedPrompt, context)
+                            XCTAssertEqual(p.hits, [.title, .field], context)
+                            assertClick(sim.clicks[at: 0], window: 81, at: 200, 44, on: d, context)
+                            assertClick(sim.clicks[at: 1], window: 81, at: 320, h - 104, on: d, context)
+                            XCTAssertEqual(sim.strokes, strokes(p.password) + [Self.returnKey], context)
+                            XCTAssertTrue(p.unlocked && p.authorized && !p.forAllApplications, context)
+                            XCTAssertEqual(sim.activated, [Sim.onePasswordApp, Sim.terminal], context)
+                            XCTAssertEqual(sim.violations(prompts: [81]), [], context)
+                        }
+                    }
                 }
             }
         }
     }
 
-    /// The title doesn't give the field the keyboard: the field itself is
-    /// clicked next, 100 pt from the window's bottom, inside it with a one-
-    /// and a two-line requester.
-    func testLockedPromptClicksTheFieldAfterTheTitle() {
-        for lines in [PromptModel.Lines.one, .two] {
-            let sim = Sim()
-            let p = PromptModel(sim, centeredOn: sim.display, lines: lines, locked: true)
-            p.titleFocuses = false
-            sim.secret = p.password
-            let run = drive(sim, plan(p, in: sim, secret: true))
-            assertDone(run, "unlocked 1Password and authorized", in: sim, within: Budget.lockedPrompt + 2, "\(lines)")
-            XCTAssertEqual(p.hits, [.title, .field])
-            assertClick(sim.clicks[at: 1], window: 81, at: 200, 402 - 100, on: sim.display)
-            XCTAssertEqual(sim.strokes, strokes(p.password) + [Self.returnKey])
-            XCTAssertEqual(sim.violations(prompts: [81]), [])
-        }
-    }
-
     /// S6: once 1Password took its password, the prompt stays as the
-    /// unlocked one, 346 pt high in the same window. The button is clicked
+    /// unlocked one, 56 pt lower in the same window. The button is clicked
     /// where it is in that shape.
     func testLockedPromptThatBecomesTheUnlockedOne() {
         for lines in [PromptModel.Lines.one, .two] {
@@ -341,8 +338,8 @@ final class ScreenMatrixTests: XCTestCase {
             sim.secret = p.password
             let run = drive(sim, plan(p, in: sim, secret: true))
             assertDone(run, "unlocked 1Password and authorized", in: sim, within: Budget.lockedPromptThenButton, "\(lines)")
-            XCTAssertEqual(p.hits, lines == .one ? [.title, .authorize] : [.title, .body, .authorize])
-            assertClick(sim.clicks.last, window: 81, at: 400 - 77, 346 - (lines == .one ? 61 : 40), on: sim.display)
+            XCTAssertEqual(p.hits, [.title, .field, .authorize])
+            assertClick(sim.clicks.last, window: 81, at: 400 - 77, PromptModel.height(locked: false, lines: lines) - 40, on: sim.display)
             XCTAssertEqual(sim.strokes, strokes(p.password) + [Self.returnKey], "one Return, into 1Password's password field")
             XCTAssertEqual(sim.violations(prompts: [81]), [])
         }
@@ -360,7 +357,7 @@ final class ScreenMatrixTests: XCTestCase {
             let run = drive(sim, plan(p, in: sim, secret: true))
             assertDone(run, "unlocked 1Password and authorized", in: sim, within: Budget.lockedPrompt, "\(ms) ms")
             XCTAssertEqual(sim.violations(prompts: [81]), [], "the prompt went \(ms) ms after the unlock")
-            XCTAssertEqual(sim.clicks.count, 1, "\(ms) ms: the title, and nothing after")
+            XCTAssertEqual(p.hits, [.title, .field], "\(ms) ms: the title and the field, and nothing after")
         }
     }
 
@@ -373,35 +370,34 @@ final class ScreenMatrixTests: XCTestCase {
         assertFailed(run, "1Password didn't take the password", in: sim, within: Budget.lockedPromptWrongPassword)
         XCTAssertFalse(run.report.again, "the answer was wrong, not the screen")
         XCTAssertEqual(sim.strokes, strokes("not the password") + [Self.returnKey])
-        XCTAssertEqual(p.hits, [.title], "no click after the password")
+        XCTAssertEqual(p.hits, [.title, .field], "no click after the password")
         XCTAssertEqual(sim.violations(prompts: [81]), [])
     }
 
-    /// Asked as unlocked (no password came), locked when approved: nothing
-    /// is clicked, and the next ask takes the password.
+    /// No password came with the approval, and the prompt is a locked one:
+    /// nothing is typed.
     func testLockedPromptWithoutAPassword() {
         let sim = Sim()
         let p = PromptModel(sim, centeredOn: sim.display, locked: true)
         let run = drive(sim, plan(p, in: sim, secret: false))
-        assertFailed(run, "1Password is locked; approve again with its password attached", in: sim, within: 1)
-        XCTAssertTrue(run.report.again)
-        XCTAssertTrue(sim.steps.isEmpty)
+        assertFailed(run, "1Password is locked; unlock it, or start again what asked for it", in: sim, within: Budget.promptStays)
+        XCTAssertTrue(sim.keys.isEmpty)
     }
 
-    /// S14: another app keeps secure input (Terminal's Secure Keyboard
-    /// Entry), or 1Password held it before the click: nothing is typed.
+    /// S14: the prompt's field never takes the keyboard, or another app
+    /// keeps it (Terminal's Secure Keyboard Entry, stuck): nothing is typed.
     func testLockedPromptNeverTypesWithoutTheKeyboard() {
-        for holder: Int32 in [4000, 7000] {
+        for holder: Int32? in [nil, 4000] {
             let sim = Sim()
             let p = PromptModel(sim, centeredOn: sim.display, locked: true)
-            p.focusDelay = 3600 // the click changes nothing
+            p.fieldFocuses = false
+            sim.focusPromptField(nil)
             sim.console.secureInputPID = holder
             sim.secret = p.password
             let run = drive(sim, plan(p, in: sim, secret: true))
-            assertFailed(run, holder == 4000 ? "1Password's password field didn't take the keyboard; nothing was typed"
-                : "1Password had the keyboard before the click; nothing was typed", in: sim, within: 6, "holder \(holder)")
-            XCTAssertTrue(sim.keys.isEmpty, "holder \(holder)")
-            XCTAssertEqual(sim.clicks.count, holder == 4000 ? 2 : 0)
+            assertFailed(run, holder == nil ? "1Password's password field didn't take the keyboard; nothing was typed"
+                : "another app kept the keyboard; nothing was typed", in: sim, within: 6)
+            XCTAssertTrue(run.report.again && sim.keys.isEmpty)
             XCTAssertEqual(sim.violations(prompts: [81]), [])
         }
     }
@@ -431,7 +427,8 @@ final class ScreenMatrixTests: XCTestCase {
         // It goes away right after the click, while the prompt stays (a
         // click on the panel): that isn't "authorized".
         let leaves = Sim()
-        p = PromptModel(leaves, centeredOn: leaves.display, lines: .two)
+        p = PromptModel(leaves, centeredOn: leaves.display)
+        p.buttonUp = 61
         leaves.clickHandlers.append { _ in leaves.agent.connected = false }
         run = drive(leaves, plan(p, in: leaves))
         XCTAssertFalse(run.report.ok, "the prompt is still up: \(run.report.note)")
@@ -446,7 +443,8 @@ final class ScreenMatrixTests: XCTestCase {
     func testAnAgentThatStallsOnceOrReconnectsIsAskedAgain() {
         for stalled in 1...4 {
             let sim = Sim()
-            let p = PromptModel(sim, centeredOn: sim.display, lines: .two)
+            let p = PromptModel(sim, centeredOn: sim.display)
+            p.buttonUp = 61
             sim.agentPushes()
             sim.agent.stalls = { $0 == stalled }
             let run = drive(sim, plan(p, in: sim))
@@ -464,10 +462,11 @@ final class ScreenMatrixTests: XCTestCase {
         assertDone(run, "authorized", in: sim, within: Budget.authorize + 1.5, "reconnects")
         XCTAssertTrue(sim.logs.contains { $0.contains("the agent answered after") }, "\(sim.logs)")
 
-        // Gone with the first click (on the panel of a two-line prompt),
+        // Gone with the first click (on the panel below a higher button),
         // back a second later: the second click waits for its word.
         let mid = Sim()
-        let p2 = PromptModel(mid, centeredOn: mid.display, lines: .two)
+        let p2 = PromptModel(mid, centeredOn: mid.display)
+        p2.buttonUp = 61
         var left = false
         mid.clickHandlers.append { _ in
             guard !left else { return }
@@ -871,206 +870,122 @@ final class ScreenMatrixTests: XCTestCase {
     // MARK: Review findings
 
     /// Finding 1: 1Password held secure input (a field of its main window)
-    /// before the click on an unlocked prompt. Its password is never typed:
-    /// not on an approval that carries it, and not after a click that only
-    /// brought 1Password to the front.
+    /// before the click on an unlocked prompt: the button is clicked, and
+    /// nothing is typed.
     func testUnlockedPromptWithSecureInputAlreadyHeld() {
         for activates in [false, true] {
-            for secret in [false, true] {
-                let context = "first click only activates \(activates), with a password \(secret)"
+            let sim = Sim()
+            let p = PromptModel(sim, centeredOn: sim.display)
+            p.firstClickOnlyActivates = activates
+            sim.console.secureInputPID = 7000
+            let run = drive(sim, plan(p, in: sim))
+            if activates {
+                assertFailed(run, "the 1Password prompt is still there", in: sim, within: Budget.promptStays)
+            } else {
+                assertDone(run, "authorized", in: sim, within: Budget.authorize)
+            }
+            XCTAssertTrue(sim.keys.isEmpty)
+            XCTAssertEqual(sim.violations(prompts: [81]), [])
+        }
+    }
+
+    /// 1Password locked with its main window open and in front: its lock
+    /// screen's field has the keyboard. The title takes it from there, the
+    /// prompt's field gets it.
+    func testLockedPromptWithItsMainWindowHoldingTheKeyboard() {
+        for latency in [0.01, 0.4] {
+            for lines in [PromptModel.Lines.one, .two] {
+                let context = "agent \(latency) s, \(lines)"
                 let sim = Sim()
-                let p = PromptModel(sim, centeredOn: sim.display)
-                p.firstClickOnlyActivates = activates
+                sim.agent.latency = latency
+                sim.mainWindowField = true
+                sim.frontmost = Sim.onePasswordApp
+                let p = PromptModel(sim, centeredOn: sim.display, lines: lines, locked: true)
+                sim.focusPromptField(nil)
                 sim.console.secureInputPID = 7000
-                sim.secret = secret ? "master pw" : nil
-                let run = drive(sim, plan(p, in: sim, secret: secret))
-                if activates {
-                    assertFailed(run, "the 1Password prompt is still there", in: sim, within: Budget.promptStays, context)
-                } else {
-                    assertDone(run, "authorized", in: sim, within: Budget.authorize, context)
-                }
-                XCTAssertEqual(sim.typedInto(7000), "", context)
-                XCTAssertFalse(sim.keys.contains { KeyLayout.isCharStroke($0.stroke) || $0.stroke == Self.returnKey }, context)
+                sim.secret = p.password
+                let run = drive(sim, plan(p, in: sim, secret: true))
+                assertDone(run, "unlocked 1Password and authorized", in: sim, within: Budget.lockedPrompt, context)
+                XCTAssertEqual(p.hits, [.title, .field], context)
+                XCTAssertTrue(p.unlocked && p.authorized, context)
                 XCTAssertEqual(sim.violations(prompts: [81]), [], context)
             }
         }
-        // 1Password takes the keyboard with the click: some field of it, not
-        // the unlocked prompt's (which has none). Not typed, not asked again.
-        let sim = Sim()
-        let p = PromptModel(sim, centeredOn: sim.display)
-        p.firstClickOnlyActivates = true
-        sim.clickHandlers.append { _ in sim.after(0.1) { sim.console.secureInputPID = 7000 } }
-        sim.secret = "master pw"
-        let run = drive(sim, plan(p, in: sim, secret: true))
-        assertFailed(run, "1Password took the keyboard, but its prompt isn't the locked one; nothing was typed", in: sim,
-                     within: Budget.authorizeSecondPlace)
-        XCTAssertFalse(run.report.again)
-        XCTAssertEqual(sim.clicks.count, 1)
-        XCTAssertTrue(sim.keys.isEmpty)
     }
 
-    /// Finding 1, the locked prompt: 1Password had the keyboard before the
-    /// click, so its holding it says nothing about the prompt's field.
-    func testLockedPromptWithSecureInputAlreadyHeld() {
-        let sim = Sim()
-        let p = PromptModel(sim, centeredOn: sim.display, locked: true)
-        sim.console.secureInputPID = 7000
-        sim.secret = p.password
-        let run = drive(sim, plan(p, in: sim, secret: true))
-        assertFailed(run, "1Password had the keyboard before the click; nothing was typed", in: sim, within: 1)
-        XCTAssertTrue(sim.steps.isEmpty)
-        XCTAssertTrue(sim.activated.isEmpty, "no app to bring to the front: nothing changes on the screen")
-    }
-
-    /// 1Password locked with its main window open: the main window's
-    /// password field has the keyboard when the prompt comes up (seen on the
-    /// target, macOS 27, 1Password 8). Another app in front makes it let go;
-    /// then the click gives it back, to the prompt's field, or, where the
-    /// click only brought 1Password to the front, to the main window's: both
-    /// unlock 1Password with this password. Nothing is clicked or typed
-    /// before it let go.
-    func testLockedPromptWithItsMainWindowHoldingTheKeyboard() {
-        for latency in [0.01, 0.4] {
-            for letGo in [0.05, 0.8] {
-                for onlyActivates in [false, true] {
-                    for lines in [PromptModel.Lines.one, .two] {
-                        let context = "agent \(latency) s, lets go after \(letGo) s, first click only activates: \(onlyActivates), \(lines)"
-                        let sim = Sim()
-                        sim.agent.latency = latency
-                        sim.onePasswordLetsGo = letGo
-                        sim.mainWindowField = true
-                        sim.frontmost = Sim.onePasswordApp
-                        sim.console.secureInputPID = 7000
-                        let p = PromptModel(sim, centeredOn: sim.display, lines: lines, locked: true)
-                        p.firstClickOnlyActivates = onlyActivates
-                        sim.secret = p.password
-                        let run = drive(sim, plan(p, in: sim, secret: true, other: Sim.terminal))
-                        assertDone(run, "unlocked 1Password and authorized", in: sim, within: Budget.lockedPrompt + 2, context)
-                        XCTAssertEqual(sim.activated.first, Sim.terminal, context)
-                        guard let letGoAt = sim.letGoAt, let first = sim.clicks.first else {
-                            XCTFail("\(context): 1Password never let go, or nothing was clicked")
-                            continue
-                        }
-                        XCTAssertGreaterThan(first.at, letGoAt, "\(context): a click before 1Password let go")
-                        XCTAssertTrue(sim.keys.allSatisfy { $0.at > first.at }, "\(context): a key before the click")
-                        XCTAssertTrue(p.unlocked && p.authorized, context)
-                        XCTAssertEqual(sim.violations(prompts: [81]), [], context)
-                    }
-                }
-            }
-        }
-    }
-
-    /// Its secure input stays with another app in front (stuck): the
-    /// keyboard may be anywhere in 1Password, so nothing is clicked or typed,
-    /// and asking again wouldn't help.
+    /// Its secure input stays after the click beside the field (stuck), or
+    /// comes back at once: the keyboard may be anywhere in 1Password, so
+    /// nothing is typed, and asking again wouldn't help.
     func testLockedPromptWhose1PasswordKeepsTheKeyboard() {
-        let sim = Sim()
-        sim.onePasswordLetsGo = nil
-        sim.frontmost = Sim.onePasswordApp
-        sim.console.secureInputPID = 7000
-        let p = PromptModel(sim, centeredOn: sim.display, locked: true)
-        sim.secret = p.password
-        let run = drive(sim, plan(p, in: sim, secret: true, other: Sim.terminal))
-        assertFailed(run, "1Password kept the keyboard with another app in front; nothing was typed", in: sim, within: 2.5)
-        XCTAssertFalse(run.report.again)
-        XCTAssertEqual(sim.activated, [Sim.terminal, Sim.onePasswordApp], "1Password, which was in front, comes back")
-        XCTAssertTrue(sim.steps.isEmpty)
-    }
-
-    /// It lets go, and takes the keyboard back at once although it is at
-    /// the back: no word on where the keyboard is, nothing is clicked.
-    func testLockedPromptWhose1PasswordTakesTheKeyboardBack() {
-        for back in [0.01, 0.1] {
+        for back: TimeInterval? in [nil, 0.01, 0.1] {
             let sim = Sim()
-            sim.onePasswordTakesBack = back
             sim.frontmost = Sim.onePasswordApp
-            sim.console.secureInputPID = 7000
             let p = PromptModel(sim, centeredOn: sim.display, locked: true)
+            if let back { sim.clickHandlers.append { _ in sim.after(0.1 + back) { sim.console.secureInputPID = 7000 } } } else { p.titleReleases = false }
             sim.secret = p.password
-            let run = drive(sim, plan(p, in: sim, secret: true, other: Sim.terminal))
-            assertFailed(run, "1Password kept the keyboard with another app in front; nothing was typed", in: sim, within: 2.5,
-                         "back after \(back) s")
-            XCTAssertTrue(sim.steps.isEmpty, "back after \(back) s")
+            let run = drive(sim, plan(p, in: sim, secret: true))
+            assertFailed(run, "1Password kept the keyboard in another field; nothing was typed", in: sim, within: 3, "back \(back ?? -1)")
+            XCTAssertFalse(run.report.again)
+            XCTAssertEqual(sim.clicks.count, 1)
+            XCTAssertTrue(sim.keys.isEmpty)
         }
     }
 
-    /// After the click, before the password, another app comes to the front
+    /// After the clicks, before the password, another app comes to the front
     /// while 1Password's secure input stays (stuck): keys would go to that
     /// app, so none is sent. (While the password is typed only secure input
     /// is watched: a field gives it up when its app goes to the back.)
     func testLockedPromptNeverTypesWhileAnotherAppIsInFront() {
-        let sim = Sim()
-        let p = PromptModel(sim, centeredOn: sim.display, locked: true)
-        sim.clickHandlers.append { _ in sim.after(0.14) { sim.frontmost = Sim.terminal } }
-        sim.secret = p.password
-        let run = drive(sim, plan(p, in: sim, secret: true, other: Sim.terminal))
-        assertFailed(run, "the password field lost the keyboard before typing", in: sim, within: Budget.lockedPrompt)
-        XCTAssertFalse(sim.keys.contains { KeyLayout.isCharStroke($0.stroke) || $0.stroke[0] == 0x28 })
-        XCTAssertEqual(sim.violations(prompts: [81]), [])
+        for delay in stride(from: 0.02, through: 0.24, by: 0.02) {
+            let sim = Sim()
+            let p = PromptModel(sim, centeredOn: sim.display, locked: true)
+            sim.clickHandlers.append { _ in if sim.clicks.count == 2 { sim.after(delay) { sim.frontmost = Sim.terminal } } }
+            sim.secret = p.password
+            let run = drive(sim, plan(p, in: sim, secret: true))
+            XCTAssertFalse(run.report.ok, "\(delay)")
+            XCTAssertFalse(sim.keys.contains { KeyLayout.isCharStroke($0.stroke) || $0.stroke[0] == 0x28 }, "\(delay)")
+            XCTAssertEqual(sim.violations(prompts: [81]), [], "\(delay)")
+        }
     }
 
-    /// The other app doesn't come to the front (it quit, or macOS refused):
-    /// nothing is clicked, 1Password stays in front, and it is asked again.
-    func testLockedPromptWhenTheOtherAppDoesntComeToTheFront() {
-        let sim = Sim()
-        sim.refusesFront = [Sim.terminal.bundle!]
-        sim.frontmost = Sim.onePasswordApp
-        sim.console.secureInputPID = 7000
-        let p = PromptModel(sim, centeredOn: sim.display, locked: true)
-        sim.secret = p.password
-        let run = drive(sim, plan(p, in: sim, secret: true, other: Sim.terminal))
-        assertFailed(run, "Terminal didn't come to the front; nothing was clicked", in: sim, within: 2)
-        XCTAssertTrue(run.report.again)
-        XCTAssertTrue(sim.steps.isEmpty)
-        XCTAssertEqual(sim.console.secureInputPID, 7000)
-    }
-
-    /// Someone types (into 1Password's own window, at the Mac or through the
-    /// JetKVM): the front stays where it is until nobody typed for 2 s, so
-    /// the rest of what they type never lands in the other app; while they
-    /// keep typing, nothing happens and it is asked again.
+    /// Someone types a password (at the Mac or through the JetKVM) while a
+    /// field has the keyboard: no click until nobody typed for 2 s; while
+    /// they keep typing, nothing happens and it is asked again.
     func testLockedPromptWaitsForNobodyTyping() {
         for until in [1.0, 30.0] {
             let context = "typing until \(until) s"
             let sim = Sim()
-            sim.mainWindowField = true
-            sim.frontmost = Sim.onePasswordApp
-            sim.console.secureInputPID = 7000
             sim.userTypes(from: 0, to: until)
             let p = PromptModel(sim, centeredOn: sim.display, locked: true)
             sim.secret = p.password
-            let run = drive(sim, plan(p, in: sim, secret: true, other: Sim.terminal))
+            let run = drive(sim, plan(p, in: sim, secret: true))
             if until < 30 {
                 assertDone(run, "unlocked 1Password and authorized", in: sim, within: Budget.lockedPrompt + 4, context)
-                XCTAssertGreaterThan(sim.letGoAt ?? 0, until + AgentFacts.typingWindow, "\(context): the front moved while someone typed")
+                XCTAssertGreaterThan(sim.clicks.first?.at ?? 0, until + AgentFacts.typingWindow, "\(context): a click while someone typed")
                 XCTAssertEqual(sim.violations(prompts: [81]), [], context)
             } else {
                 assertFailed(run, "someone is typing on the computer; nothing was clicked", in: sim, within: 4.5, context)
-                XCTAssertTrue(run.report.again, context)
-                XCTAssertTrue(sim.activated.isEmpty, context)
-                XCTAssertTrue(sim.steps.isEmpty, context)
+                XCTAssertTrue(run.report.again && sim.activated.isEmpty && sim.steps.isEmpty, context)
             }
         }
     }
 
-    /// The prompt goes, or another one comes up, while 1Password is to let
-    /// go: nothing is clicked.
-    func testLockedPromptThatChangesWhile1PasswordLetsGo() {
+    /// The prompt goes, or another one comes up, on the way to its field:
+    /// nothing is typed.
+    func testLockedPromptThatChangesOnTheWay() {
         for second in [false, true] {
-            let sim = Sim()
-            sim.onePasswordLetsGo = second ? 0.6 : nil
-            sim.console.secureInputPID = 7000
-            let p = PromptModel(sim, centeredOn: sim.display, locked: true)
-            sim.secret = p.password
-            let asked = plan(p, in: sim, secret: true, other: Sim.terminal)
-            sim.after(0.3) {
-                if second { _ = PromptModel(sim, number: 82, x: 40, y: 40, locked: true) } else { p.close() }
+            for at in [0.03, 0.2, 0.5, 0.8] {
+                let context = "\(second ? "a second prompt" : "it goes") after \(at) s"
+                let sim = Sim()
+                let p = PromptModel(sim, centeredOn: sim.display, locked: true)
+                sim.secret = p.password
+                let asked = plan(p, in: sim, secret: true)
+                sim.after(at) { if second { _ = PromptModel(sim, number: 82, x: 40, y: 40) } else { p.close() } }
+                let run = drive(sim, asked)
+                XCTAssertFalse(run.report.ok, context)
+                XCTAssertTrue(sim.keys.isEmpty, "\(context): \(run.report.note)")
+                XCTAssertEqual(run.report.note, second ? "more than one 1Password prompt is up; nothing was typed" : "the 1Password prompt went away", context)
             }
-            let run = drive(sim, asked)
-            assertFailed(run, second ? "more than one 1Password prompt is up; nothing was typed" : "the 1Password prompt went away",
-                         in: sim, within: 2.5, second ? "second prompt" : "prompt went")
-            XCTAssertTrue(sim.steps.isEmpty, second ? "second prompt" : "prompt went")
         }
     }
 
@@ -1120,18 +1035,18 @@ final class ScreenMatrixTests: XCTestCase {
         XCTAssertEqual(b.hits, [])
     }
 
-    /// Finding 3: the prompt's window has a transparent margin around its
-    /// panel (PromptModel.panel), and a click there goes to the window
-    /// beneath. No click of any flow lands there, with one, two or three
-    /// requester lines, locked or not. The simulator catches one that does.
+    /// Finding 3: were there a transparent margin around the prompt's panel
+    /// (none was measured), a click there would go to the window beneath. No
+    /// click of any flow lands there, with one, two or three lines, locked or
+    /// not. The simulator catches one that does.
     func testNoClickInThePromptsTransparentMargin() {
         for lines in [PromptModel.Lines.one, .two, .three] {
-            for (locked, reshapes, titleFocuses) in [(false, false, true), (true, false, true), (true, false, false), (true, true, true)] {
-                let context = "\(lines), locked \(locked), reshapes \(reshapes), title focuses \(titleFocuses)"
+            for (locked, reshapes) in [(false, false), (true, false), (true, true)] {
+                let context = "\(lines), locked \(locked), reshapes \(reshapes)"
                 let sim = Sim()
                 let p = PromptModel(sim, centeredOn: sim.display, lines: lines, locked: locked)
                 if reshapes { p.afterUnlock = .reshapes }
-                p.titleFocuses = titleFocuses
+                p.margin = 12
                 sim.secret = p.password
                 let run = drive(sim, plan(p, in: sim, secret: locked))
                 XCTAssertTrue(run.report.ok, "\(context): \(run.report.note)")
@@ -1139,12 +1054,13 @@ final class ScreenMatrixTests: XCTestCase {
                 XCTAssertEqual(sim.violations(prompts: [81]), [], context)
             }
         }
-        // A click 20 pt above the bottom of a one-line prompt is below its
-        // panel: it goes through.
+        // A click 10 pt above the prompt's bottom is below its panel: it goes
+        // through.
         let sim = Sim()
         let p = PromptModel(sim, centeredOn: sim.display)
+        p.margin = 12
         let w = p.window!
-        _ = sim.wait(sim.start(Step(click: .init(x: (w.x + 200) / sim.display.w, y: (w.y + w.h - 20) / sim.display.h))), timeout: 1)
+        _ = sim.wait(sim.start(Step(click: .init(x: (w.x + 200) / sim.display.w, y: (w.y + w.h - 10) / sim.display.h))), timeout: 1)
         XCTAssertEqual(sim.clicks.last?.through, 81)
         XCTAssertEqual(sim.violations(prompts: [81]).count, 1)
     }
@@ -1254,7 +1170,7 @@ final class ScreenMatrixTests: XCTestCase {
                 let run = drive(sim, plan(p, in: sim, secret: true))
                 assertFailed(run, "1Password didn't take the password", in: sim, within: Budget.lockedPromptWrongPassword,
                              "1Password, flicker \(flicker) s")
-                XCTAssertEqual(p.hits, [.title], "no click after the password")
+                XCTAssertEqual(p.hits, [.title, .field], "no click after the password")
             }
         }
         let sim = Sim()
@@ -1277,24 +1193,32 @@ final class ScreenMatrixTests: XCTestCase {
         for i in 0..<20_000 {
             let d = ApprovalKit.Size(w: Double(Int.random(in: 40...240, using: &rng) * 16), h: Double(Int.random(in: 100...540, using: &rng) * 4))
             let locked = Bool.random(using: &rng), lines: PromptModel.Lines = Bool.random(using: &rng) ? .one : .two
-            // Heights between the two shapes (346 and 402) could be either:
-            // the sweep stays clear of the middle.
-            let w = Double(Int.random(in: 345...455, using: &rng))
-            let h = locked ? 402 * Double.random(in: 0.95...1.13, using: &rng) : 346 * Double.random(in: 0.87...1.06, using: &rng)
+            // Any height a prompt may have, locked or not: what it looks
+            // like and what it is are independent.
+            let w = Double(Int.random(in: 345...455, using: &rng)), h = Double.random(in: 294...520, using: &rng)
             let x = Double.random(in: -100...(d.w - w + 100), using: &rng).rounded(), y = Double.random(in: -100...(d.h - h + 100), using: &rng).rounded()
             let sim = Sim()
             sim.display = d
-            let p = PromptModel(sim, x: x, y: y, lines: lines, locked: locked)
+            let p = PromptModel(sim, x: x, y: y, lines: lines, locked: locked, source: Bool.random(using: &rng) ? .cli : .ssh)
             sim.windows[0].w = w
             sim.windows[0].h = h.rounded()
             sim.secret = p.password
             let onDisplay = x >= 0 && y >= 0 && x + w <= d.w && y + h.rounded() <= d.h
-            let run = drive(sim, plan(p, in: sim, secret: locked))
+            // As the daemon asks: with the password when its field took the
+            // keyboard as it came up.
+            let secret = OnePassword.isLocked(sim.windows[0], held: sim.console.secureInputPID != nil, lately: true)
+            guard secret == locked else {
+                // Only an unlocked prompt of exactly a locked one's height.
+                XCTAssertTrue(secret, "#\(i)")
+                continue
+            }
+            let run = drive(sim, plan(p, in: sim, secret: secret))
             let context = "#\(i): \(sim.windows.first?.summary ?? "gone") on \(Int(d.w))×\(Int(d.h)), \(lines), locked \(locked)"
             XCTAssertEqual(sim.violations(prompts: [81]), [], context)
             if onDisplay {
                 XCTAssertTrue(run.report.ok, "\(context): \(run.report.note)")
-                XCTAssertTrue(p.authorized, context)
+                XCTAssertTrue(p.authorized && !p.forAllApplications, context)
+                XCTAssertEqual(sim.keys.isEmpty, !locked, context)
             } else {
                 XCTAssertTrue(sim.steps.isEmpty, context)
             }

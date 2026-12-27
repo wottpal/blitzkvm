@@ -24,18 +24,18 @@ final class OnePasswordTests: XCTestCase {
         ], display: display)
         let found = OnePassword.prompts(in: facts) { $0 == 7000 }
         XCTAssertEqual(found.map(\.number), [81, 85, 86])
-        XCTAssertEqual(found.map(OnePassword.isLocked), [false, false, true])
+        XCTAssertEqual(found.map { OnePassword.isLocked($0, held: false, lately: false) }, [false, false, true])
     }
 
-    /// The locked prompt's spots, measured on the target: the title, then
-    /// the password field (293–333 pt from the top with a two-line requester,
-    /// 21 pt higher with one).
-    func testFocusSpots() throws {
-        let spots = OnePassword.focusSpots(lockedPrompt.rect)
-        XCTAssertEqual(spots.count, 2)
-        XCTAssertEqual(spots[0].y, 44)
-        XCTAssertTrue((272...333).contains(spots[1].y), "inside the field with a one- or two-line requester")
-        let p = try XCTUnwrap(OnePassword.point(window: lockedPrompt.rect, display: display, at: spots[0]))
+    /// The spots in a locked prompt, measured on the target: the title
+    /// 32–55 pt from the top; the field 68–109 pt from the bottom, its text
+    /// up to 336 across.
+    func testTitleAndFieldSpots() throws {
+        let title = OnePassword.titleSpot(lockedPrompt.rect), field = OnePassword.fieldSpot(lockedPrompt.rect)
+        XCTAssertTrue((32...55).contains(title.y))
+        XCTAssertTrue((68...336).contains(field.x) && (402 - 109...402 - 68).contains(field.y))
+        XCTAssertFalse((78...96).contains(402 - field.y), "where the SSH agent's unlocked prompt has its checkbox")
+        let p = try XCTUnwrap(OnePassword.point(window: lockedPrompt.rect, display: display, at: title))
         XCTAssertEqual(p.x, (552 + 200) / 1504, accuracy: 1e-9)
         XCTAssertEqual(p.y, (273 + 44) / 948, accuracy: 1e-9)
         XCTAssertNil(OnePassword.point(window: lockedPrompt.rect, display: display, at: (500, 44)), "outside the window")
@@ -44,7 +44,7 @@ final class OnePasswordTests: XCTestCase {
     func testButtonPoint() throws {
         let p = try XCTUnwrap(OnePassword.buttonPoint(window: prompt.rect, display: display))
         XCTAssertEqual(p.x, (552 + 400 - 77) / 1504, accuracy: 1e-9)
-        XCTAssertEqual(p.y, (301 + 346 - 61) / 948, accuracy: 1e-9)
+        XCTAssertEqual(p.y, (301 + 346 - 40) / 948, accuracy: 1e-9)
         // Partly or wholly off the main display: no click.
         XCTAssertNil(OnePassword.buttonPoint(window: .init(x: 1300, y: 301, w: 400, h: 346), display: display))
         XCTAssertNil(OnePassword.buttonPoint(window: .init(x: -1600, y: 100, w: 400, h: 346), display: display))
@@ -119,7 +119,10 @@ final class FakeScreen: ScreenIO {
         return outcomes[ticket]
     }
 
-    func activate(_ app: AppRef) { activated.append(app) }
+    func activate(_ app: AppRef) {
+        activated.append(app)
+        facts?.frontmost = app
+    }
     func pause(_ seconds: TimeInterval) { clock += seconds }
 
     var kinds: [String] {
@@ -152,13 +155,13 @@ final class ScreenDriverTests: XCTestCase {
         }
         let r = run(s, onePasswordPlan())
         XCTAssertTrue(r.ok, r.note)
-        XCTAssertEqual(s.kinds, [String(format: "click %.3f,%.3f", (552 + 400 - 77) / 1504.0, (301 + 346 - 61) / 948.0)])
+        XCTAssertEqual(s.kinds, [String(format: "click %.3f,%.3f", (552 + 400 - 77) / 1504.0, (301 + 346 - 40) / 948.0)])
         XCTAssertEqual(s.activated, [terminal], "the app that had the front gets it back")
     }
 
-    /// A two-line requester puts the button lower in the same window: the
-    /// first click lands on the panel, the second on the button.
-    func testOnePasswordTriesTheLowerButton() {
+    /// A prompt with its button higher up: the first click lands on the
+    /// panel, the second on the button.
+    func testOnePasswordTriesTheHigherButton() {
         let s = FakeScreen()
         var clicks = 0
         s.onStep = { step in
@@ -170,8 +173,8 @@ final class ScreenDriverTests: XCTestCase {
         }
         let r = run(s, onePasswordPlan())
         XCTAssertTrue(r.ok, r.note)
-        XCTAssertEqual(s.kinds, [String(format: "click %.3f,%.3f", (552 + 400 - 77) / 1504.0, (301 + 346 - 61) / 948.0),
-                                 String(format: "click %.3f,%.3f", (552 + 400 - 77) / 1504.0, (301 + 346 - 40) / 948.0)])
+        XCTAssertEqual(s.kinds, [String(format: "click %.3f,%.3f", (552 + 400 - 77) / 1504.0, (301 + 346 - 40) / 948.0),
+                                 String(format: "click %.3f,%.3f", (552 + 400 - 77) / 1504.0, (301 + 346 - 61) / 948.0)])
         XCTAssertEqual(s.activated, [terminal])
     }
 
@@ -219,23 +222,21 @@ final class ScreenDriverTests: XCTestCase {
         }
     }
 
-    /// Finding 1: 1Password takes the keyboard after a click on the
-    /// unlocked prompt. That isn't the prompt's field (the unlocked prompt
-    /// has none): nothing is typed, with or without a password, and the
-    /// prompt isn't asked for again.
-    func testUnlockedPromptNeverTypesWhenOnePasswordTakesTheKeyboard() {
+    /// Finding 1: a field of 1Password's has the keyboard whatever is clicked
+    /// in the prompt: it isn't the prompt's. Nothing is typed, with or
+    /// without a password.
+    func testNeverTypesIntoAnotherOnePasswordField() {
         for secret in [true, false] {
             let s = FakeScreen()
             s.onStep = { step in
-                if step.click != nil { s.console.secureInputPID = 7000; s.facts?.frontmost = AppRef(pid: 7000, bundle: OnePassword.bundle, name: "1Password") } // some 1Password field
+                if step.click != nil { s.console.secureInputPID = 7000 }
                 return .ok
             }
             let r = run(s, onePasswordPlan(secret: secret))
             XCTAssertFalse(r.ok)
-            XCTAssertEqual(r.note, "1Password took the keyboard, but its prompt isn't the locked one; nothing was typed")
-            XCTAssertFalse(r.again)
-            XCTAssertEqual(s.kinds.count, 1, "the click only")
-            XCTAssertEqual(s.activated, [terminal])
+            XCTAssertEqual(r.note, secret ? "1Password kept the keyboard in another field; nothing was typed" : "the 1Password prompt is still there")
+            XCTAssertTrue(s.kinds.allSatisfy { $0.hasPrefix("click") }, "\(s.kinds)")
+            XCTAssertEqual(s.activated.last, terminal)
         }
     }
 
@@ -243,76 +244,53 @@ final class ScreenDriverTests: XCTestCase {
         ScreenPlan(kind: Kind.onePassword, window: lockedPrompt, display: display, hasSecret: secret, previousApp: terminal, consoleUID: 501)
     }
 
+    static let onePassword = AppRef(pid: 7000, bundle: OnePassword.bundle, name: "1Password")
+
+    /// A locked prompt whose field has the keyboard, under the front app's
+    /// name; the click beside it takes it away, the click on it brings it
+    /// back, and Return ends it.
     func lockedScreen() -> FakeScreen {
         let s = FakeScreen()
         s.facts?.windows = [lockedPrompt]
+        s.console.secureInputPID = 3000
+        s.onStep = { [unowned s] step in
+            if let c = step.click { s.console.secureInputPID = c.y > (273 + 402 - 110) / 948 ? s.facts?.frontmost?.pid : nil }
+            if step.keys == [[0x28, 0]] { s.console.secureInputPID = nil; s.facts?.windows = [] }
+            return .ok
+        }
         return s
     }
 
-    /// 1Password is locked: a click on the title gives the password field
-    /// the keyboard; the password and Return unlock and authorize at once.
-    func testLockedPromptTypesThePasswordAfterAClick() {
+    /// 1Password is locked: it comes to the front, the title, the field, the
+    /// password and Return.
+    func testLockedPromptTypesThePasswordAfterTwoClicks() {
         let s = lockedScreen()
-        s.onStep = { step in
-            if step.click != nil { s.console.secureInputPID = 7000; s.facts?.frontmost = AppRef(pid: 7000, bundle: OnePassword.bundle, name: "1Password") }
-            if step.keys == [[0x28, 0]] { s.console.secureInputPID = nil; s.facts?.windows = [] }
-            return .ok
-        }
         let r = run(s, lockedPlan())
         XCTAssertTrue(r.ok, r.note)
-        XCTAssertEqual(s.kinds, [String(format: "click %.3f,%.3f", (552 + 200) / 1504.0, (273 + 44) / 948.0), "secret", "keys [[40, 0]]"])
-        XCTAssertEqual(s.activated, [terminal])
+        XCTAssertEqual(s.kinds, [String(format: "click %.3f,%.3f", (552 + 200) / 1504.0, (273 + 44) / 948.0),
+                                 String(format: "click %.3f,%.3f", (552 + 320) / 1504.0, (273 + 402 - 104) / 948.0), "secret", "keys [[40, 0]]"])
+        XCTAssertEqual(s.activated, [Self.onePassword, terminal])
     }
 
-    /// The title click leaves the keyboard where it was: the field itself
-    /// is clicked next.
-    func testLockedPromptClicksTheFieldNext() {
-        let s = lockedScreen()
-        var clicks = 0
-        s.onStep = { step in
-            if step.click != nil {
-                clicks += 1
-                s.facts?.frontmost = AppRef(pid: 7000, bundle: OnePassword.bundle, name: "1Password")
-                if clicks == 2 { s.console.secureInputPID = 7000 }
-            }
-            if step.keys == [[0x28, 0]] { s.console.secureInputPID = nil; s.facts?.windows = [] }
-            return .ok
-        }
-        let r = run(s, lockedPlan())
-        XCTAssertTrue(r.ok, r.note)
-        XCTAssertEqual(Array(s.kinds.dropFirst(2)), ["secret", "keys [[40, 0]]"])
-        XCTAssertEqual(s.kinds[at: 1], String(format: "click %.3f,%.3f", (552 + 200) / 1504.0, (273 + 402 - 100) / 948.0))
-    }
-
-    /// The front app keeps secure input (or nobody has it): nothing is typed,
-    /// the password would go to that app.
+    /// Nobody, or another app, has the keyboard after the clicks: nothing is
+    /// typed, the password would go to that app.
     func testLockedPromptNeverTypesWithoutTheKeyboard() {
         for holder: Int32? in [nil, 4000] {
             let s = lockedScreen()
-            s.console.secureInputPID = holder
+            s.onStep = { [unowned s] _ in s.console.secureInputPID = holder; return .ok }
             let r = run(s, lockedPlan())
             XCTAssertFalse(r.ok)
-            XCTAssertEqual(s.kinds.count, 2, "two clicks, no keys: \(s.kinds)")
+            XCTAssertEqual(s.kinds.count, holder == nil ? 2 : 1, "clicks, no keys: \(s.kinds)")
             XCTAssertTrue(s.kinds.allSatisfy { $0.hasPrefix("click") })
-            XCTAssertEqual(s.activated, [terminal])
+            XCTAssertEqual(s.activated.last, terminal)
         }
     }
 
-    /// 1Password held secure input before the click (stuck): that says
-    /// nothing about the prompt, so nothing is typed.
-    func testLockedPromptNeverTypesIntoAKeyboardHeldBeforeTheClick() {
-        let s = lockedScreen()
-        s.console.secureInputPID = 7000
-        let r = run(s, lockedPlan())
-        XCTAssertFalse(r.ok)
-        XCTAssertTrue(s.steps.isEmpty, r.note)
-    }
-
-    func testLockedPromptWithoutASecretIsntTouched() {
+    func testLockedPromptWithoutASecretOnlyGetsClicks() {
         let s = lockedScreen()
         let r = run(s, lockedPlan(secret: false))
         XCTAssertFalse(r.ok)
-        XCTAssertTrue(s.steps.isEmpty, r.note)
+        XCTAssertTrue(s.kinds.allSatisfy { $0.hasPrefix("click") }, "\(s.kinds)")
     }
 
     /// Secure input moves to another app while the broker types: the step
@@ -320,17 +298,13 @@ final class ScreenDriverTests: XCTestCase {
     /// to the app that has the keyboard now.
     func testAbortWhenTheFieldLosesTheKeyboard() {
         let s = lockedScreen()
-        s.onStep = { step in
-            if step.click != nil { s.console.secureInputPID = 7000; s.facts?.frontmost = AppRef(pid: 7000, bundle: OnePassword.bundle, name: "1Password") }
-            return .ok
-        }
-        s.duringSecret = { n in if n == 1 { s.console.secureInputPID = 4000 } }
+        s.duringSecret = { if $0 == 1 { s.console.secureInputPID = 4000 } }
         let r = run(s, lockedPlan())
         XCTAssertFalse(r.ok)
         XCTAssertEqual(s.aborts, 1)
-        XCTAssertEqual(Array(s.kinds.dropFirst()), ["secret"], "no erase into another app")
+        XCTAssertEqual(Array(s.kinds.dropFirst(2)), ["secret"], "no erase into another app")
         XCTAssertTrue(r.note.contains("some characters were typed and not erased"), r.note)
-        XCTAssertEqual(s.activated, [terminal])
+        XCTAssertEqual(s.activated, [Self.onePassword, terminal])
     }
 
     /// The lock state changes while typing: abort. Once the field has the

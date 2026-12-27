@@ -445,14 +445,13 @@ func TestClickPointsMirrorTheRemoteSide(t *testing.T) {
 		}
 		dir = parent
 	}
-	for _, want := range []string{"buttonInsets: [(x: Double, y: Double)] = [(77, 61), (77, 40)]", "size = (w: 400.0, h: 346.0)",
-		"lockedSize = (w: 400.0, h: 402.0)", "[(r.w / 2, 44), (r.w / 2, r.h - 100)]"} {
+	for _, want := range []string{"buttonInsets: [(x: Double, y: Double)] = [(77, 40), (77, 61)]", "-> (x: Double, y: Double) { (r.w / 2, 44) }",
+		"-> (x: Double, y: Double) { (r.w - 80, r.h - 104) }"} {
 		if !bytes.Contains(source, []byte(want)) {
 			t.Errorf("Facts.swift no longer has %q: update annotate.go's click points to match it", want)
 		}
 	}
-	if buttonInsets[0] != [2]float64{77, 61} || buttonInsets[1] != [2]float64{77, 40} || focusTitleTop != 44 || focusFieldBottom != 100 ||
-		lockedPromptHeight != 402 || unlockedPromptHeight != 346 {
+	if buttonInsets[0] != [2]float64{77, 40} || buttonInsets[1] != [2]float64{77, 61} || titleTop != 44 || fieldInset != [2]float64{80, 104} {
 		t.Error("annotate.go's click points changed without Facts.swift")
 	}
 }
@@ -462,11 +461,11 @@ func TestMarks(t *testing.T) {
 	ask := wire.Ask{Kind: wire.KindOnePassword, Secret: wire.SecretNone,
 		Evidence: &wire.Evidence{Window: &wire.Rect{X: 552, Y: 219, W: 400, H: 346}, Display: &display}}
 	marks := marksFor(&ask)
-	if len(marks) != 3 || marks[1].X != 875 || marks[1].Y != 504 || marks[2].Y != 525 {
+	if len(marks) != 3 || marks[1].X != 875 || marks[1].Y != 525 || marks[2].Y != 504 {
 		t.Fatalf("marks: %+v", marks)
 	}
-	ask.Evidence.Window.H = 402
-	if locked := marksFor(&ask); len(locked) != 5 || locked[1].X != 752 || locked[1].Y != 219+44 || locked[2].Y != 219+402-100 {
+	ask.Evidence.Window.H, ask.Secret = 402, wire.SecretOnePassword
+	if locked := marksFor(&ask); len(locked) != 5 || locked[1].X != 752 || locked[1].Y != 219+44 || locked[2].X != 872 || locked[2].Y != 219+402-104 {
 		t.Fatalf("locked marks: %+v", locked)
 	}
 	if marksFor(&wire.Ask{Kind: wire.KindSecurityAgent, Evidence: &wire.Evidence{Display: &display}}) != nil {

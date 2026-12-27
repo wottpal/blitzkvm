@@ -29,6 +29,9 @@ struct ScreenTrack {
     var settled: String?
     /// It was raised again after a failure.
     var retried = false
+    /// The 1Password prompt was a locked one when it came up
+    /// (OnePassword.isLocked): its asks take 1Password's password.
+    var locked: Bool?
     /// Asks in a row that the broker refused or that couldn't go out.
     var refusals = 0
     /// Refusals without a reason code (a broker from before codes): the
@@ -108,12 +111,19 @@ extension Daemon {
     /// Raises what the screen shows now. Runs with every poll, and at once
     /// when the agent's facts change: a prompt needn't wait for the next poll.
     func raise(_ console: ConsoleState? = nil) {
-        guard roster != nil, link.isReady else { return }
         let console = console ?? config.console()
+        if (console.secureInputPID != nil) != (secureInputSince != nil) {
+            secureInputSince = console.secureInputPID == nil ? nil : config.uptime()
+        }
+        guard roster != nil, link.isReady else { return }
         pollOnePassword(console)
         bindDialogAsks()
         pollSecurityAgent(console)
     }
+
+    /// Nobody held secure input until a moment ago: longer than the agent
+    /// and this daemon take to see a prompt that came up with it.
+    var secureInputIsNew: Bool { secureInputSince.map { config.uptime() - $0 <= 2 * config.pollInterval + 1 } == true }
 
     /// The installer's flag that keeps sudo approvals off stayed after an
     /// install or update failed: said once an hour, since nothing else on
@@ -201,7 +211,7 @@ extension Daemon {
                 continue
             }
             guard shaped else {
-                sayOnce("shape \(w.number)", "onepassword: 1Password's window \(w.summary) isn't a prompt (400×346 or 400×402, 15 % either way, visible): not asking")
+                sayOnce("shape \(w.number)", "onepassword: 1Password's window \(w.summary) isn't a prompt (400 wide, 15 % either way, 294 to 520 high, visible): not asking")
                 continue
             }
             prompts.append(w)
@@ -228,9 +238,12 @@ extension Daemon {
                 sayOnce("offscreen \(prompt.number)", "onepassword: prompt \(prompt.summary) isn't wholly on the main display (\(Int(display.w))×\(Int(display.h))), where the JetKVM's pointer can click it: not asking")
                 continue
             }
-            // The master password only for the locked prompt: an unlocked one
+            // The master password only for a locked prompt: an unlocked one
             // takes a click, and the password never leaves the approver.
-            let locked = OnePassword.isLocked(prompt)
+            // Decided once, when the prompt is first seen: its field may
+            // lose the keyboard later.
+            let locked = track.locked ?? OnePassword.isLocked(prompt, held: console.secureInputPID != nil, lately: secureInputIsNew)
+            track.locked = locked
             guard !locked || facts.keyMap?.isEmpty == false else {
                 sayOnce("keymap \(prompt.number)", "onepassword: prompt \(prompt.summary) wants 1Password's password, but the agent has no key map to type it with: not asking")
                 continue
@@ -259,7 +272,6 @@ extension Daemon {
                 continue
             }
             p.plan = ScreenPlan(kind: Kind.onePassword, window: prompt, display: display, previousApp: previous,
-                                otherApp: previous.flatMap { Holders.isUserApp($0) ? $0 : nil } ?? lastOtherApp,
                                 consoleUID: console.uid)
             p.screen = .prompt(key)
             track.askID = p.ask.id
@@ -443,7 +455,7 @@ extension Daemon {
                 // another prompt.
                 let asked = p.plan?.window.map(PromptKey.init)
                 gone = facts.map { f in !f.windows.contains { w in
-                    w.number == asked?.number && (asked?.firstSeen == nil || w.firstSeen == asked?.firstSeen)
+                    w.number == asked?.number && w.layer == OnePassword.layer && (asked?.firstSeen == nil || w.firstSeen == asked?.firstSeen)
                 } } ?? false
             case Kind.securityAgent:
                 let dialogGone = p.plan?.window.map { w in facts.map { !$0.windows.contains { $0.number == w.number } } ?? false } ?? false

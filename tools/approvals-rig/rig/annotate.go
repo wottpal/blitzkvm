@@ -26,18 +26,16 @@ type Mark struct {
 }
 
 // Where the remote side clicks in 1Password's prompt. These mirror
-// RemoteCore's OnePassword.buttonInsets and focusSpots (Facts.swift); a
+// RemoteCore's OnePassword.buttonInsets, titleSpot and fieldSpot (Facts.swift); a
 // test fails when they differ.
 var (
-	// The Authorize button, from the window's bottom right: with a
-	// one-line requester, then with two lines.
-	buttonInsets = [][2]float64{{77, 61}, {77, 40}}
-	// The locked prompt: its title (from the top), then its password
-	// field (from the bottom), both at half the width.
-	focusTitleTop        = 44.0
-	focusFieldBottom     = 100.0
-	lockedPromptHeight   = 402.0
-	unlockedPromptHeight = 346.0
+	// The Authorize button, from the window's bottom right: today's place,
+	// then a 1Password's from before.
+	buttonInsets = [][2]float64{{77, 40}, {77, 61}}
+	// A locked prompt's title (from the top, at half the width), then its
+	// password field (from the bottom right).
+	titleTop   = 44.0
+	fieldInset = [2]float64{80, 104}
 )
 
 // marksFor are the marks for a request: its window, and for a 1Password
@@ -52,16 +50,16 @@ func marksFor(ask *wire.Ask) []Mark {
 	if ask.Kind != wire.KindOnePassword {
 		return marks
 	}
-	// Locked by the nearer height, as the remote side decides it.
-	if math.Abs(w.H-lockedPromptHeight) < math.Abs(w.H-unlockedPromptHeight) || ask.Secret == wire.SecretOnePassword {
+	// The ask takes the password when the prompt is a locked one.
+	if ask.Secret == wire.SecretOnePassword {
 		marks = append(marks,
-			Mark{Kind: "click", Label: "click 1: the title (gives the prompt the keyboard)", Color: "#32d7ff", X: w.X + w.W/2, Y: w.Y + focusTitleTop},
-			Mark{Kind: "click", Label: "click 2: the password field", Color: "#7d7aff", X: w.X + w.W/2, Y: w.Y + w.H - focusFieldBottom})
+			Mark{Kind: "click", Label: "click 1: the title (takes the keyboard from the field)", Color: "#32d7ff", X: w.X + w.W/2, Y: w.Y + titleTop},
+			Mark{Kind: "click", Label: "click 2: the password field", Color: "#7d7aff", X: w.X + w.W - fieldInset[0], Y: w.Y + w.H - fieldInset[1]})
 	}
 	return append(marks,
-		Mark{Kind: "click", Label: "Authorize, one-line requester (77, 61 from the bottom right)", Color: "#ff375f",
+		Mark{Kind: "click", Label: "Authorize (77, 40 from the bottom right)", Color: "#ff375f",
 			X: w.X + w.W - buttonInsets[0][0], Y: w.Y + w.H - buttonInsets[0][1]},
-		Mark{Kind: "click", Label: "Authorize, two-line requester (77, 40 from the bottom right)", Color: "#ff9f0a",
+		Mark{Kind: "click", Label: "Authorize, second try (77, 61 from the bottom right)", Color: "#ff9f0a",
 			X: w.X + w.W - buttonInsets[1][0], Y: w.Y + w.H - buttonInsets[1][1]})
 }
 

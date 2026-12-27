@@ -225,12 +225,37 @@ final class Sim: ScreenIO {
     /// comes to the front without its prompt taking the keyboard, the main
     /// window's password field takes it back.
     var mainWindowField = false
+    /// The 1Password prompt whose password field has the keyboard. Its panel
+    /// doesn't bring 1Password to the front, and macOS names the app in
+    /// front as secure input's holder (measured on macOS 27.3).
+    private(set) var promptField: Int?
+    /// 1Password coming to the front leaves the keyboard with the prompt's
+    /// field; otherwise the field loses it until the prompt is clicked.
+    var promptKeepsKeyboard = true
+
+    /// `number`'s field has the keyboard now, or no field has.
+    func focusPromptField(_ number: Int?) {
+        promptField = number
+        console.secureInputPID = number == nil ? nil : frontmost?.pid
+    }
+
+    /// Another app came to the front: what that does to the prompt's field.
+    private func frontChanged(to app: AppRef) {
+        guard app.bundle == OnePassword.bundle else {
+            if promptField != nil { focusPromptField(nil) }
+            return
+        }
+        if promptField != nil { focusPromptField(promptKeepsKeyboard && !mainWindowField ? promptField : nil) }
+        if mainWindowField, console.secureInputPID == nil { console.secureInputPID = app.pid }
+    }
 
     func activate(_ app: AppRef) {
         activated.append(app)
         after(0.05) {
             guard !(app.bundle.map(self.refusesFront.contains) ?? false) else { return }
+            let changed = self.frontmost != app
             self.frontmost = app
+            if changed, self.promptField != nil || app.bundle == OnePassword.bundle { return self.frontChanged(to: app) }
             guard app.bundle != OnePassword.bundle, let held = self.console.secureInputPID, self.identities[held] == .onePassword,
                   let delay = self.onePasswordLetsGo else { return }
             self.after(delay) {
@@ -457,39 +482,38 @@ final class Sim: ScreenIO {
     }()
 }
 
-/// 1Password's access prompt, as measured on the target (macOS 27,
-/// 1Password 8; remote/README.md): a window at layer 101 of 400×346 points,
-/// 400×402 while 1Password is locked (its password field shows), that keeps
-/// its size while the panel inside grows with the requester's text.
+/// 1Password's access prompt, as measured on the target (macOS 27.3,
+/// 1Password 8.12.50, its element positions read through Accessibility;
+/// remote/README.md): a panel at layer 101, 400 points wide and as high as
+/// its content.
 ///
-/// - The default button ("Authorize"): its center 77 pt from the right
-///   edge, and 61 pt from the bottom with a one-line requester, 40 pt with
-///   two. Taken as 110×32 pt here (its size wasn't measured; the two centers
-///   are 21 pt apart, so a button up to 40 pt high tells them apart). Cancel
-///   sits left of it.
-/// - The password field (locked): 272…312 pt from the top with a one-line
-///   requester, 293…333 pt with two, taken as 40…360 pt across.
-/// - The title: the top 24…64 pt.
-/// - The opaque panel (assumed: the margin wasn't measured, Facts.swift
-///   only says there is one): top-anchored, `margin` (12 pt) in from the
-///   window's top, left and right, and ending 12 pt below the Authorize
-///   button, which is 32 pt high: 61 − 16 − 12 = 33 pt above the window's
-///   bottom with a one-line requester, 40 − 28 = 12 pt (the margin) with
-///   two. The window was sized for two lines; a third grows it by a line
-///   (61 − 40 = 21 pt) and keeps the button 40 pt up. A click in the margin
-///   goes to whatever lies beneath (Sim.opaque).
-/// A click anywhere on the panel brings 1Password to the front.
+/// - Its height: 325 with a one-line text for the CLI, 21 more per line,
+///   44 more for the SSH agent (its checkbox), 56 more while 1Password is
+///   locked (the password field). 346, 390, 402 and 446 were measured.
+/// - The button row is the last thing in it, 24…53 pt from the bottom:
+///   Authorize 272…376 pt across, Cancel 165…265.
+/// - The password field: 68…109 pt from the bottom, 24…376 across.
+/// - The SSH agent's "approve for all applications" checkbox with its label:
+///   40…306 across, 78…96 pt from the bottom, 56 more with the field below.
+/// - The title: 32…55 pt from the top.
+/// - Locked, its field takes the keyboard as the prompt shows. A click
+///   beside it (the title) takes the keyboard away, a click on it brings it
+///   back; the app in front stays there, or 1Password comes (both seen).
+/// - Given a password, right, wrong or empty, it moves to layer 3; after a
+///   wrong or empty one it stays there, 46 pt higher, and its field has the
+///   keyboard.
 final class PromptModel {
-    enum Lines { case one, two, three }
-    static let margin = 12.0, lineHeight = 21.0
-    enum Hit: Equatable { case authorize, cancel, field, title, body, activation }
+    enum Lines: Int { case one, two, three }
+    enum Source { case cli, ssh }
+    static let lineHeight = 21.0
+    enum Hit: Equatable { case authorize, cancel, field, checkbox, title, body, activation }
     /// What the prompt does once 1Password took its password.
     enum AfterUnlock {
         /// Authorizes at once (as measured): the prompt goes.
         case authorizes
         /// ... but only this long after it let go of the keyboard.
         case lingers(TimeInterval)
-        /// Stays, as the unlocked prompt: the same window, now 346 pt high.
+        /// Stays, as the unlocked prompt: the same window, 56 pt lower.
         case reshapes
     }
 
@@ -499,9 +523,24 @@ final class PromptModel {
     var lines: Lines
     var locked: Bool
     var password = "correct horse 7"
+    let source: Source
+    /// A click brings 1Password to the front, and secure input is under its
+    /// own pid (taken so before it was measured; a 1Password whose prompt is
+    /// a plain window would do it).
+    var activates = false
     /// The first click only brings 1Password to the front (not measured).
     var firstClickOnlyActivates = false
-    var titleFocuses = true
+    /// A transparent margin around the panel (none was measured).
+    var margin = 0.0
+    /// The Authorize button's centre, from the window's bottom.
+    var buttonUp = 38.5
+    /// The SSH prompt's checkbox: ticked, one approval would be for every
+    /// application.
+    private(set) var forAllApplications = false
+    /// A click beside the field takes the keyboard from it.
+    var titleReleases = true
+    /// A click on the field gives it the keyboard.
+    var fieldFocuses = true
     var afterUnlock = AfterUnlock.authorizes
     var closeDelay: TimeInterval = 0.15
     var focusDelay: TimeInterval = 0.12
@@ -517,21 +556,26 @@ final class PromptModel {
     /// Closed: its window (number) may come back as another prompt's.
     private var open = true
 
-    static func height(locked: Bool, lines: Lines) -> Double { (locked ? 402 : 346) + (lines == .three ? lineHeight : 0) }
+    static func height(locked: Bool, lines: Lines, source: Source = .cli) -> Double {
+        325 + Double(lines.rawValue) * lineHeight + (source == .ssh ? 44 : 0) + (locked ? 56 : 0)
+    }
 
-    init(_ sim: Sim, number: Int = 81, pid: Int32 = 7000, x: Double, y: Double, lines: Lines = .one, locked: Bool = false) {
-        self.sim = sim; self.number = number; self.pid = pid; self.lines = lines; self.locked = locked
+    /// `h`: another height than the measured layout's.
+    init(_ sim: Sim, number: Int = 81, pid: Int32 = 7000, x: Double, y: Double, h: Double? = nil, lines: Lines = .one, locked: Bool = false,
+         source: Source = .cli) {
+        self.sim = sim; self.number = number; self.pid = pid; self.lines = lines; self.locked = locked; self.source = source
         sim.windows.insert(WindowFact(number: number, pid: pid, owner: "1Password", bundle: OnePassword.bundle, layer: 101,
-                                      x: x, y: y, w: 400, h: Self.height(locked: locked, lines: lines), alpha: 1), at: 0)
+                                      x: x, y: y, w: 400, h: h ?? Self.height(locked: locked, lines: lines, source: source), alpha: 1), at: 0)
         sim.opaque[number] = { [weak self] w in self?.panel(w) ?? .init(x: 0, y: 0, w: w.w, h: w.h) }
         sim.clickHandlers.append { [weak self] in self?.clicked($0) }
         sim.returnHandlers.append { [weak self] in self?.returned($0) }
+        if locked { takeKeyboard() }
     }
 
-    /// Centered on a display, as 1Password shows it.
-    convenience init(_ sim: Sim, centeredOn d: ApprovalKit.Size, lines: Lines = .one, locked: Bool = false) {
-        let h = Self.height(locked: locked, lines: lines)
-        self.init(sim, x: ((d.w - 400) / 2).rounded(), y: ((d.h - h) / 2).rounded(), lines: lines, locked: locked)
+    /// Centered on a display.
+    convenience init(_ sim: Sim, centeredOn d: ApprovalKit.Size, lines: Lines = .one, locked: Bool = false, source: Source = .cli) {
+        let h = Self.height(locked: locked, lines: lines, source: source)
+        self.init(sim, x: ((d.w - 400) / 2).rounded(), y: ((d.h - h) / 2).rounded(), lines: lines, locked: locked, source: source)
     }
 
     var window: WindowFact? { open ? sim.windows.first { $0.number == number } : nil }
@@ -539,64 +583,82 @@ final class PromptModel {
     typealias Box = (x: ClosedRange<Double>, y: ClosedRange<Double>)
     static func contains(_ b: Box, _ c: Sim.Click) -> Bool { b.x.contains(c.wx) && b.y.contains(c.wy) }
 
-    /// The Authorize button's centre, from the window's bottom.
-    var buttonUp: Double { lines == .one ? 61 : 40 }
-
     /// The opaque panel, in window coordinates.
-    func panel(_ w: WindowFact) -> ApprovalKit.Rect {
-        let m = Self.margin, bottom = buttonUp - 16 - 12
-        return .init(x: m, y: m, w: w.w - 2 * m, h: w.h - m - bottom)
-    }
+    func panel(_ w: WindowFact) -> ApprovalKit.Rect { .init(x: margin, y: margin, w: w.w - 2 * margin, h: w.h - 2 * margin) }
 
     /// In window coordinates, from the top left, for a window of this size.
     func authorize(_ w: WindowFact) -> Box {
-        let cx = w.w - 77, cy = w.h - buttonUp
-        return (cx - 55...cx + 55, cy - 16...cy + 16)
+        let cy = w.h - buttonUp
+        return (w.w - 128...w.w - 24, cy - 14.5...cy + 14.5)
     }
 
-    func cancel(_ w: WindowFact) -> Box {
-        let a = authorize(w)
-        return (a.x.lowerBound - 122...a.x.upperBound - 122, a.y)
+    func cancel(_ w: WindowFact) -> Box { (w.w - 235...w.w - 135, authorize(w).y) }
+    func field(_ w: WindowFact) -> Box { (24...w.w - 24, w.h - 109...w.h - 68) }
+    func title(_ w: WindowFact) -> Box { (24...w.w - 24, 32...55) }
+
+    func checkbox(_ w: WindowFact) -> Box {
+        let up = locked ? 56.0 : 0
+        return (40...306, w.h - 96 - up...w.h - 78 - up)
     }
 
-    func field(_ w: WindowFact) -> Box {
-        // 272…312 (one line) or 293…333 (two) in the 402 pt window.
-        let top = w.h - (lines == .one ? 130 : 109)
-        return (40...w.w - 40, top...top + 40)
+    /// The prompt's password field gets the keyboard.
+    func takeKeyboard() {
+        guard window != nil, locked else { return }
+        sim.focusPromptField(number)
     }
 
-    func title(_ w: WindowFact) -> Box { (40...w.w - 40, 24...64) }
+    /// 1Password was given a password that isn't it.
+    private func refuse() {
+        guard let i = sim.windows.firstIndex(where: { $0.number == number }) else { return }
+        if sim.windows[i].layer == 101 { sim.windows[i].h += 46 }
+        sim.windows[i].layer = 3
+        takeKeyboard()
+    }
 
     private func clicked(_ c: Sim.Click) {
         guard c.window == number, let w = window else { return }
-        sim.frontmost = Sim.onePasswordApp
+        if activates { sim.frontmost = Sim.onePasswordApp }
         if firstClickOnlyActivates, !active {
             active = true
+            sim.frontmost = Sim.onePasswordApp
             hits.append(.activation)
             if sim.mainWindowField { sim.after(0.05) { if self.sim.console.secureInputPID == nil { self.sim.console.secureInputPID = self.pid } } }
             return
         }
         active = true
-        if locked {
-            let onField = Self.contains(field(w), c), onTitle = Self.contains(title(w), c)
-            hits.append(onField ? .field : onTitle ? .title : .body)
-            if onField || (onTitle && titleFocuses) {
-                sim.after(focusDelay) { if self.window != nil, self.locked { self.sim.console.secureInputPID = self.pid } }
-            }
-        } else if Self.contains(authorize(w), c) {
+        let button = Self.contains(authorize(w), c)
+        if source == .ssh, Self.contains(checkbox(w), c) {
+            hits.append(.checkbox)
+            forAllApplications.toggle()
+        } else if button {
             hits.append(.authorize)
-            sim.after(closeDelay) {
-                self.authorized = true
-                self.close()
-            }
         } else if Self.contains(cancel(w), c) {
             hits.append(.cancel)
             sim.after(closeDelay) {
                 self.cancelled = true
                 self.close()
             }
+            return
         } else {
-            hits.append(.body)
+            hits.append(locked && Self.contains(field(w), c) ? .field : Self.contains(title(w), c) ? .title : .body)
+        }
+        if locked {
+            switch hits.last {
+            case .field: if fieldFocuses { sim.after(focusDelay) { self.takeKeyboard() } }
+            case .authorize: sim.after(focusDelay) { self.refuse() }
+            default:
+                // Also from 1Password's main window: the prompt has the focus.
+                if titleReleases, sim.promptField == number || sim.console.secureInputPID == pid { sim.after(0.1) { self.sim.focusPromptField(nil) } }
+            }
+        } else {
+            // The prompt has the focus now, not 1Password's main window.
+            if sim.console.secureInputPID == pid, sim.onePasswordLetsGo != nil { sim.console.secureInputPID = nil }
+            if button {
+                sim.after(closeDelay) {
+                    self.authorized = true
+                    self.close()
+                }
+            }
         }
     }
 
@@ -604,23 +666,25 @@ final class PromptModel {
         guard holder == pid, locked, window != nil else { return }
         let text = sim.fields[pid] ?? ""
         sim.fields[pid] = ""
-        guard text == password else { // it shakes and keeps the keyboard
+        guard text == password else {
+            refuse()
             sim.flicker(pid, wrongFlicker)
             return
         }
         sim.after(unlockDelay) {
+            if case .reshapes = self.afterUnlock {} else if let i = self.sim.windows.firstIndex(where: { $0.number == self.number }) {
+                self.sim.windows[i].layer = 3
+            }
             self.locked = false
             self.unlocked = true
+            if self.sim.promptField == self.number { self.sim.focusPromptField(nil) }
             if self.sim.console.secureInputPID == self.pid { self.sim.console.secureInputPID = nil }
             switch self.afterUnlock {
             case .authorizes: self.sim.after(0.05) { self.authorized = true; self.close() }
             case .lingers(let d): self.sim.after(d) { self.authorized = true; self.close() }
             case .reshapes:
-                // The unlocked prompt, around the same center.
-                if let i = self.sim.windows.firstIndex(where: { $0.number == self.number }) {
-                    self.sim.windows[i].h = Self.height(locked: false, lines: self.lines)
-                    self.sim.windows[i].y += 28
-                }
+                // The unlocked prompt: its top stays where it is.
+                if let i = self.sim.windows.firstIndex(where: { $0.number == self.number }) { self.sim.windows[i].h -= 56 }
             }
         }
     }
@@ -629,6 +693,7 @@ final class PromptModel {
         guard open else { return }
         open = false
         sim.windows.removeAll { $0.number == number }
+        if sim.promptField == number { sim.focusPromptField(nil) }
         if sim.console.secureInputPID == pid { sim.console.secureInputPID = nil }
     }
 }

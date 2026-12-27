@@ -78,14 +78,16 @@ public struct WindowFact: Codable, Equatable {
 }
 
 /// The agent's window list, from the window server's (CGWindowListCopyWindowInfo):
-/// windows at the prompt layer and the SecurityAgent's, with owner, bounds
+/// windows at the prompt layer, 1Password's where it moves an answered
+/// prompt, and the SecurityAgent's, with owner, bounds
 /// and opacity. Never a window's name or pixels (those need Screen Recording).
 public enum WindowList {
     public static func facts(_ list: [[String: Any]], bundle: (Int32) -> String?) -> [WindowFact] {
         list.compactMap { w in
             let owner = w["kCGWindowOwnerName"] as? String
             guard let layer = (w["kCGWindowLayer"] as? NSNumber)?.intValue,
-                  layer == OnePassword.layer || owner.map(PasswordDialog.owners.contains) == true,
+                  layer == OnePassword.layer || owner.map(PasswordDialog.owners.contains) == true
+                      || (layer == OnePassword.answeredLayer && owner == "1Password"),
                   let number = (w["kCGWindowNumber"] as? NSNumber)?.intValue,
                   let pid = (w["kCGWindowOwnerPID"] as? NSNumber)?.int32Value,
                   let bounds = w["kCGWindowBounds"] as? [String: Any],
@@ -98,9 +100,12 @@ public enum WindowList {
     }
 }
 
-/// 1Password's CLI access prompt ("1Password Access Requested"): a window of
-/// the 1Password app at layer 101, about 400×346 points (with a
-/// transparent margin), that doesn't take the keyboard.
+/// 1Password's access prompt ("1Password Access Requested", for the CLI, the
+/// SSH agent or another app): a panel of the 1Password app at layer 101, 400
+/// points wide and as high as its content. It has no margin, and neither it
+/// nor a click on it brings 1Password to the front: while its password field
+/// has the keyboard, macOS names the app in front as secure input's holder,
+/// not 1Password (measured on macOS 27.3, 1Password 8.12.50).
 public enum OnePassword {
     public static let bundle = "com.1password.1password"
     public static let team = "2BUA8C4S2C"
@@ -110,23 +115,35 @@ public enum OnePassword {
     public static let keepRunningDomain = "xyz.scio.blitzkvm.remote"
     public static let keepRunningKey = "KeepOnePasswordRunning"
     public static let layer = 101
-    public static let size = (w: 400.0, h: 346.0)
-    /// With 1Password locked, the prompt shows its password field too, in a
-    /// taller window (measured on macOS 27).
-    public static let lockedSize = (w: 400.0, h: 402.0)
-    /// Localizations change the size a little.
-    public static let sizeTolerance = 0.15
+    /// Where 1Password moves its prompt once it was given a password, right
+    /// or wrong: a prompt there hasn't gone (measured: after a wrong one it
+    /// stays, 46 pt higher for the reason it shows).
+    public static let answeredLayer = 3
+    public static let width = 400.0
+    /// Localizations may change the width a little.
+    public static let widthTolerance = 0.15
+    /// What a prompt's height may be: the measured ones, with room for a few
+    /// more lines of text.
+    public static let heights = 294.0...520.0
+    /// Its heights, one text line being 21 pt: the CLI's prompt with one and
+    /// two lines, the SSH agent's (it has a checkbox more) with one (derived)
+    /// and two, and one more seen in the logs.
+    public static let unlockedHeights = [325.0, 346, 370, 390, 395]
+    /// The same prompts while 1Password is locked, with its password field:
+    /// 56 pt higher (381 is derived). The two lists interleave, so a height
+    /// alone says little about a prompt that isn't in them.
+    public static let lockedHeights = [381.0, 402, 426, 446]
+    /// The password field's share of the locked prompt's height.
+    public static let passwordRow = 56.0
     /// The default button ("Authorize") from the window's bottom right. The
-    /// window keeps its size while the panel inside grows with its text:
-    /// the button sits 61 pt up with a one-line requester, 40 pt with two
-    /// (measured on macOS 27). A miss lands on the panel's own body.
-    public static let buttonInsets: [(x: Double, y: Double)] = [(77, 61), (77, 40)]
+    /// button row is the last thing in every prompt, 24…53 pt up. A 1Password
+    /// from before may show it 61 pt up; in today's prompts that is the gap
+    /// above the button.
+    public static let buttonInsets: [(x: Double, y: Double)] = [(77, 40), (77, 61)]
     public static var buttonInset: (x: Double, y: Double) { buttonInsets[0] }
-    /// The clicks on the button, in turn, until the prompt goes: the one-line
-    /// place, then the two-line place. Never a third: once the approved
-    /// prompt went, a click more could authorize the next one in its place.
-    /// If the first click only brought 1Password to the front, the approval
-    /// fails and the prompt is asked for once more.
+    /// The clicks on the button, in turn, until the prompt goes. Never a
+    /// third: once the approved prompt went, a click more could authorize
+    /// the next one in its place.
     public static let buttonTries = [0, 1]
 
     /// The prompts in `facts` whose owner the evidence checked as 1Password.
@@ -136,9 +153,7 @@ public enum OnePassword {
     }
 
     public static func isPromptShaped(_ w: WindowFact) -> Bool {
-        w.layer == layer && w.isVisible && [size, lockedSize].contains { s in
-            abs(w.w - s.w) <= s.w * sizeTolerance && abs(w.h - s.h) <= s.h * sizeTolerance
-        }
+        w.layer == layer && w.isVisible && abs(w.w - width) <= width * widthTolerance && heights.contains(w.h)
     }
 
     /// The whole window is on the main display: only there can the JetKVM's
@@ -147,16 +162,27 @@ public enum OnePassword {
         d.w > 0 && d.h > 0 && r.x >= 0 && r.y >= 0 && r.x + r.w <= d.w && r.y + r.h <= d.h
     }
 
-    /// The prompt with 1Password's password field (1Password is locked).
-    public static func isLocked(_ w: WindowFact) -> Bool { abs(w.h - lockedSize.h) < abs(w.h - size.h) }
-
-    /// Where a click gives the locked prompt's password field the keyboard
-    /// (the prompt doesn't take it by itself), from the window's top left:
-    /// the title, which does nothing else, then the field, 100 pt from the
-    /// bottom with a one- or two-line requester.
-    public static func focusSpots(_ r: ApprovalKit.Rect) -> [(x: Double, y: Double)] {
-        [(r.w / 2, 44), (r.w / 2, r.h - 100)]
+    /// Whether a prompt that just came up is a locked one, and so what its
+    /// ask takes. A locked prompt's password field takes the keyboard as the
+    /// prompt shows; an unlocked prompt has no field (measured). `held`: some
+    /// process holds secure input; `lately`: only since the prompt came. The
+    /// measured heights count too, should the field have lost the keyboard
+    /// before anyone looked.
+    public static func isLocked(_ w: WindowFact, held: Bool, lately: Bool) -> Bool {
+        func distance(_ heights: [Double]) -> Double { heights.map { abs(w.h - $0) }.min() ?? .infinity }
+        let known = distance(lockedHeights) <= 2 && distance(unlockedHeights) > 2
+        return known || (held && (lately || distance(lockedHeights) < distance(unlockedHeights)))
     }
+
+    /// The title, from the window's top left: a click there takes the
+    /// keyboard from the password field and does nothing else in any prompt.
+    public static func titleSpot(_ r: ApprovalKit.Rect) -> (x: Double, y: Double) { (r.w / 2, 44) }
+
+    /// The password field of a locked prompt, 68…109 pt from the bottom: a
+    /// click there gives it the keyboard. Near its top and right, clear of
+    /// where the SSH agent's unlocked prompt has its "approve for all
+    /// applications" checkbox (78…96 pt up).
+    public static func fieldSpot(_ r: ApprovalKit.Rect) -> (x: Double, y: Double) { (r.w - 80, r.h - 104) }
 
     /// The prompts in `facts` whose owner's signature `isOnePassword`
     /// confirms (by pid, on the daemon's side).
@@ -211,11 +237,4 @@ public enum Holders {
     public static let securityAgent: Set<String> = ["com.apple.SecurityAgent", "com.apple.SecurityAgentHelper",
                                                     "com.apple.authorizationhost"]
     public static let loginWindow: Set<String> = ["com.apple.loginwindow"]
-
-    /// An app of the user's to bring to the front (ScreenPlan.otherApp):
-    /// not 1Password, not macOS's dialogs or the login window.
-    public static func isUserApp(_ app: AppRef) -> Bool {
-        guard let bundle = app.bundle else { return false }
-        return bundle != OnePassword.bundle && !securityAgent.contains(bundle) && !loginWindow.contains(bundle)
-    }
 }
