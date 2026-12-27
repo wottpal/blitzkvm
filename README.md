@@ -89,7 +89,7 @@ View menu ⌘1–⌘5, or the menu in the status bar, saved per device:
 - The first time the remote display changes, a note in the window says so; choosing Match Window in a menu explains it once before.
 - **On a Mac with another monitor, do not use it:** macOS treats every new size as a new display with the default arrangement. The JetKVM display is then no longer the main display, so it shows an empty desktop and the absolute pointer cannot reach it.
 
-**Full screen:** the menu bar, and with it the window's title bar and buttons, slides in when the pointer rests at the top edge, so you can leave full screen with the mouse. The Dock stays hidden because the bottom edge belongs to the remote.
+**Full screen:** the menu bar, and with it the window's title bar and buttons, slides in when the pointer rests at the top edge, so you can leave full screen with the mouse. The Dock stays hidden because the bottom edge belongs to the remote. With Settings › General › Connect in full screen, Connect opens a device in full screen right away; the Devices window stays a window.
 
 ### Picture
 
@@ -231,7 +231,7 @@ Run root targets from the repository root and macOS targets with `make -C macos 
 | `make check` | What CI runs (`.github/workflows/ci.yml`): vet, generate-check, race tests, timing tests, govulncheck, OpenH264 tests, Swift tests |
 | `make layouts UPSTREAM=../kvm` | Regenerates `pkg/input/layouts_gen.go` from a `jetkvm/kvm` checkout up to 0.5.11 (0.5.12 moved its layouts to another format, which the generator refuses) |
 | `make emulator` | Runs the emulator on `http://127.0.0.1:8080` (no password); `go run ./test/emulator-serve --approvals` adds D20's broker, its host link at `127.0.0.1:4023` |
-| `go -C approval test -race ./...` | The approval protocol and broker (run it with `GOTOOLCHAIN=go1.26.10` too: the firmware's Go) |
+| `go -C approval test -race ./...` | The approval protocol and broker (run it with `GOTOOLCHAIN=go1.26.12` too: the firmware's Go) |
 | `swift test --package-path apple/ApprovalKit` | ApprovalKit, incl. the protocol vectors |
 | `swift test --package-path remote/blitzkvm-remote`, `make -C remote/pam test` | The remote daemon and the sudo plugin's shim |
 | `make -C remote test`, `make -C remote test-matrix` | The remote side's tests, with its scenario matrix: prompts across screen sizes and places, 1Password's states, agent, keyboard and link conditions, on a simulated clock (about 20 s); `test-matrix` adds the long sweep |

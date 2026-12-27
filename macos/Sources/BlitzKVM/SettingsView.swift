@@ -153,12 +153,17 @@ struct UpdatesSection: View {
     }
 }
 
-/// How BlitzKVM reaches a device away from home.
+/// How a device opens, and how BlitzKVM reaches it away from home.
 struct ConnectionSection: View {
+    @AppStorage(DeviceWindowController.connectsInFullScreenKey) private var fullScreen = false
     @AppStorage(EngineProcess.directPathKey) private var directPath = true
 
     var body: some View {
         Section {
+            Toggle(isOn: $fullScreen) {
+                Text("Connect in full screen")
+                Text("A JetKVM's window opens in full screen. The Devices window stays as it is.")
+            }
             Toggle(isOn: $directPath) {
                 Text("Connect directly over the internet")
                 Text("For a JetKVM you reach over the Tailscale it runs itself. Public STUN servers (Cloudflare, Google) learn both ends' internet addresses; the stream goes direct, faster and easier on the JetKVM, or stays on Tailscale where no direct path works.")

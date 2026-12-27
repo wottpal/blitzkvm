@@ -408,7 +408,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             controller.window?.center()
         }
         controller.showWindow(nil)
-        if options.fullScreen { controller.window?.toggleFullScreen(nil) }
+        // Self-tests keep to their own options.
+        if options.fullScreen || (!isSelfTest && DeviceWindowController.connectsInFullScreen) {
+            controller.openInFullScreen()
+        }
         devicesWindow?.close()
         do {
             try controller.start()

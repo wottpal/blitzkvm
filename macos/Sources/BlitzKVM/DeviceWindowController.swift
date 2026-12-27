@@ -153,7 +153,15 @@ final class DeviceWindowController: NSWindowController, NSWindowDelegate, Engine
     /// (system uptime, seconds).
     private var unfilledSince: TimeInterval?
 
+    /// Went to full screen as it opened, so its size as a window was never
+    /// fitted to the remote.
+    private var openedInFullScreen = false
+
     static let statusBarHeight: CGFloat = 22
+
+    /// Settings › General › Connect in full screen.
+    static let connectsInFullScreenKey = "connectInFullScreen"
+    static var connectsInFullScreen: Bool { UserDefaults.standard.bool(forKey: connectsInFullScreenKey) }
 
     /// View › Show Status Bar, for all device windows.
     static var showsStatusBar: Bool {
@@ -1593,6 +1601,25 @@ final class DeviceWindowController: NSWindowController, NSWindowDelegate, Engine
     func windowWillExitFullScreen(_ notification: Notification) {
         fillsScreen = false
         window?.styleMask.insert(.resizable)
+    }
+
+    func windowDidExitFullScreen(_ notification: Notification) {
+        guard openedInFullScreen else { return }
+        openedInFullScreen = false
+        // Going to full screen counts as a live resize, but nobody sized the
+        // window. With Match Window the remote takes its size instead.
+        guard !followsWindow else { return }
+        userSizedWindow = false
+        fitWindowToRemote()
+    }
+
+    /// Takes the window, just shown, to full screen. A tab of a full-screen
+    /// window is there already, and toggling would leave it.
+    func openInFullScreen() {
+        guard let window, window.tabbedWindows?.contains(where: { $0.styleMask.contains(.fullScreen) }) != true,
+              !window.styleMask.contains(.fullScreen) else { return }
+        openedInFullScreen = !userSizedWindow
+        window.toggleFullScreen(nil)
     }
 
     func windowWillClose(_ notification: Notification) {
