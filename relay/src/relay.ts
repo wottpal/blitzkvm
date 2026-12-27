@@ -23,7 +23,7 @@ interface Peer {
   approver?: string; // the URL's, on approver sockets
   nonce: string; // the hello's
   opened: number;
-  openedMs?: number; // for the order of sockets opened in the same second
+  openedMs?: number; // the order sockets opened in: later than every socket open then
   authed: boolean;
   authedAt?: number;
   tkid?: string; // the transport key an approver proved
@@ -161,7 +161,8 @@ export class Relay extends DurableObject<Env> {
       broker: route.broker,
       nonce: b64encode(crypto.getRandomValues(new Uint8Array(32))),
       opened: now(),
-      openedMs: Date.now(),
+      // getWebSockets promises no order, so two sockets never share a time.
+      openedMs: Math.max(Date.now(), ...sockets.map((ws) => age(ws) + 1)),
       authed: false,
     };
     if (route.kind === "approver") peer.approver = route.approver;
