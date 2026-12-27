@@ -36,6 +36,14 @@ public struct Device: Codable, Equatable, Identifiable {
     /// Clipboard sync with the remote Mac, once set up (JetKVM Setup).
     public var clipboardSync: ClipboardSync?
 
+    /// Every stored property: one left out here would be lost on saving
+    /// (testEveryDevicePropertyIsSaved). DeviceStore tells by them which keys
+    /// of an entry are a newer version's.
+    enum CodingKeys: String, CodingKey, CaseIterable {
+        case id, name, addresses, deviceID, certificateSHA256, modifierProfile, viewMode, exactPixelScaling
+        case matchWindowScale, matchWindowRefresh, autoQuality, qualityLevel, invertScroll, lastConnected, setup, clipboardSync
+    }
+
     public init(id: String = UUID().uuidString, name: String, addresses: [String], deviceID: String? = nil,
                 modifierProfile: ModifierProfile = .mac, scaling: ScalingMode = .matchWindow,
                 invertScroll: Bool = false, lastConnected: Date? = nil) {
@@ -91,10 +99,36 @@ public struct Device: Codable, Equatable, Identifiable {
     }
 }
 
-/// Persists the device list as JSON (Application Support).
+/// Persists the device list as JSON (Application Support). A newer version of
+/// the app may have written it: what this one doesn't know (a device's other
+/// keys, a device it can't read) is left out of `devices` and kept in the
+/// file.
 public final class DeviceStore {
     public let url: URL
     public private(set) var devices: [Device] = []
+    /// Keys of a device that aren't Device's, by its ID.
+    private var unknownKeys: [String: [String: JSONValue]] = [:]
+    /// Entries that aren't devices as this version knows them.
+    private var unreadable: [JSONValue] = []
+
+    /// How many devices in the file this version can't show.
+    public var unreadableCount: Int { unreadable.count }
+
+    /// An entry of the file: as it is, and as a device if it is one.
+    private struct Entry: Decodable {
+        let raw: JSONValue
+        let device: Device?
+
+        init(from decoder: Decoder) throws {
+            raw = try JSONValue(from: decoder)
+            device = try? Device(from: decoder)
+        }
+
+        var unknownKeys: [String: JSONValue] {
+            guard case .object(let object) = raw else { return [:] }
+            return object.filter { Device.CodingKeys(rawValue: $0.key) == nil }
+        }
+    }
 
     public init(url: URL) {
         self.url = url
@@ -108,11 +142,18 @@ public final class DeviceStore {
     }
 
     public func load() {
+        unknownKeys = [:]
+        unreadable = []
         guard let data = try? Data(contentsOf: url) else { devices = []; return }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         do {
-            devices = try decoder.decode([Device].self, from: data)
+            let entries = try decoder.decode([Entry].self, from: data)
+            devices = entries.compactMap(\.device)
+            unreadable = entries.filter { $0.device == nil }.map(\.raw)
+            for entry in entries {
+                if let id = entry.device?.id, !entry.unknownKeys.isEmpty { unknownKeys[id] = entry.unknownKeys }
+            }
         } catch {
             // Never let the next save() overwrite a file we could not read:
             // keep it aside for recovery.
@@ -127,7 +168,15 @@ public final class DeviceStore {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(devices).write(to: url, options: .atomic)
+        var data = try encoder.encode(devices)
+        if !unreadable.isEmpty || devices.contains(where: { unknownKeys[$0.id] != nil }) {
+            var entries = try JSONDecoder().decode([JSONValue].self, from: data)
+            for (i, device) in devices.enumerated() {
+                for (key, value) in unknownKeys[device.id] ?? [:] { entries[i][key] = value }
+            }
+            data = try encoder.encode(entries + unreadable)
+        }
+        try data.write(to: url, options: .atomic)
     }
 
     public func upsert(_ device: Device) {
@@ -154,6 +203,7 @@ public final class DeviceStore {
 
     public func remove(id: String) {
         devices.removeAll { $0.id == id }
+        unknownKeys[id] = nil
     }
 
     public func device(id: String) -> Device? {

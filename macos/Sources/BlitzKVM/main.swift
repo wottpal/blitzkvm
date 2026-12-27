@@ -184,6 +184,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.settingsWindow?.select(.approvals)
             }
         }
+        if store.unreadableCount > 0 {
+            AppLog.log("devices.json: \(store.unreadableCount) of its devices can't be read by this version; they stay in the file")
+        }
         NSApp.mainMenu = buildMenu()
         if let address = options.device {
             connectAdHoc(address)
