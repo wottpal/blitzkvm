@@ -403,6 +403,23 @@ final class DeviceLibraryTests: XCTestCase {
         XCTAssertTrue(store.uses(credentialAccount: "kvm"))
         XCTAssertTrue(store.uses(credentialAccount: "b"))
         XCTAssertFalse(store.uses(credentialAccount: "a"))
+
+        // As the first connect asks, before it moves a password to the
+        // device ID: the device itself doesn't count, anything else does.
+        try Data("""
+        [{"id":"plain","name":"n","addresses":["a"],"modifierProfile":"mac","invertScroll":false},
+         {"id":"twin","name":"n","addresses":["a"],"modifierProfile":"mac","invertScroll":false},
+         {"id":"twin","name":"n","addresses":["b"],"modifierProfile":"mac","invertScroll":false},
+         {"id":"half","name":"n","addresses":["a"],"modifierProfile":"mac","invertScroll":false},
+         {"id":"half","addresses":"in some new form"}]
+        """.utf8).write(to: url)
+        store.load()
+        XCTAssertFalse(store.uses(credentialAccount: "plain", besides: "plain"))
+        XCTAssertTrue(store.uses(credentialAccount: "plain"))
+        XCTAssertTrue(store.uses(credentialAccount: "half", besides: "half"))
+        XCTAssertTrue(store.uses(credentialAccount: "twin", besides: "twin"))
+        store.remove(id: "twin")
+        XCTAssertTrue(store.uses(credentialAccount: "twin"), "the other one's password")
     }
 
     /// Without anything to keep, the file is written as it always was.

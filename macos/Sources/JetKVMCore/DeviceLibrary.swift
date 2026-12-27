@@ -110,6 +110,9 @@ public final class DeviceStore {
     private var unknown: [String: [String: Any]] = [:]
     /// Entries that aren't devices as this version knows them.
     private var unreadable: [Any] = []
+    /// IDs that more than one entry had: which one's password it is, nobody
+    /// can tell.
+    private var sharedIDs: Set<String> = []
 
     /// How many devices in the file this version can't show.
     public var unreadableCount: Int { unreadable.count }
@@ -129,6 +132,7 @@ public final class DeviceStore {
         devices = []
         unknown = [:]
         unreadable = []
+        sharedIDs = []
         guard let data = try? Data(contentsOf: url) else { return }
         guard let entries = try? JSONSerialization.jsonObject(with: data) as? [Any] else {
             // Never let the next save() overwrite a file we could not read:
@@ -145,7 +149,10 @@ public final class DeviceStore {
             }
             // Two devices with one ID (a file edited by hand) would overwrite
             // each other.
-            if self.device(id: device.id) != nil { device.id = UUID().uuidString }
+            if self.device(id: device.id) != nil {
+                sharedIDs.insert(device.id)
+                device.id = UUID().uuidString
+            }
             devices.append(device)
             unknown[device.id] = Self.unknownKeys(of: object)
         }
@@ -210,10 +217,12 @@ public final class DeviceStore {
         return found
     }
 
-    /// Whether a device here, or an entry this version can't read, uses the
-    /// password stored for `account` (Device.credentialAccount).
-    public func uses(credentialAccount account: String) -> Bool {
-        devices.contains { $0.credentialAccount == account } || unreadable.contains { entry in
+    /// Whether a device here other than `id`, or an entry this version can't
+    /// read or tell apart, may use the password stored for `account`
+    /// (Device.credentialAccount). Only one that nothing uses may go.
+    public func uses(credentialAccount account: String, besides id: String? = nil) -> Bool {
+        if sharedIDs.contains(account) || devices.contains(where: { $0.id != id && $0.credentialAccount == account }) { return true }
+        return unreadable.contains { entry in
             guard let object = entry as? [String: Any] else { return false }
             return [Device.CodingKeys.deviceID, .id].contains { object[$0.rawValue] as? String == account }
         }

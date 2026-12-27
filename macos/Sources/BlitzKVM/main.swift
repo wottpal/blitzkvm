@@ -336,7 +336,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func migrateCredential(from old: Device, to new: Device) {
         guard old.credentialAccount != new.credentialAccount,
               let password = Keychain.password(account: old.credentialAccount) else { return }
-        if Keychain.setPassword(password, account: new.credentialAccount) {
+        if Keychain.setPassword(password, account: new.credentialAccount),
+           !store.uses(credentialAccount: old.credentialAccount, besides: old.id) {
             Keychain.deletePassword(account: old.credentialAccount)
         }
     }
