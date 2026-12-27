@@ -138,6 +138,10 @@ public enum RemoteInstall {
         case 0: return .started
         case 1 where said.contains(where: { $0.hasPrefix("BlitzKVM: ") }):
             let why = said.last { $0.hasPrefix("BlitzKVM: ") }!.dropFirst(10)
+            // A daemon takes updates only from the Developer ID team that
+            // signed it, and BlitzKVM changed teams with 0.5.3: replacing
+            // one from before takes the password, as the first install did.
+            if why.hasSuffix("isn't signed like this daemon") { return .unsupported }
             return .refused(why.prefix(1).uppercased() + why.dropFirst())
         default: return .unsupported
         }

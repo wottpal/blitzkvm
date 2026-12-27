@@ -361,6 +361,9 @@ final class ApprovalsTests: XCTestCase {
         XCTAssertEqual(RemoteInstall.maintainResult(result(1, "BlitzKVM: install.sh isn't the file the owner signed\n")),
                        .refused("Install.sh isn't the file the owner signed"))
         XCTAssertEqual(RemoteInstall.maintainResult(result(2, "BlitzKVM: this daemon can't check signatures\n")), .unsupported)
+        // Installed by a BlitzKVM of another signing team (before 0.5.3):
+        // not an error to stop at, the password path replaces it.
+        XCTAssertEqual(RemoteInstall.maintainResult(result(1, "BlitzKVM: blitzkvm-remote isn't signed like this daemon\n")), .unsupported)
         XCTAssertEqual(RemoteInstall.maintainResult(result(1, "usage: blitzkvm-remote daemon …\n")), .unsupported,
                        "a binary from before orders")
         XCTAssertEqual(RemoteInstall.maintainStatus("running\n"), .running)
