@@ -3,9 +3,9 @@
     {
       "kind": "blitzkvm",
       "models": ["jetkvm"],
-      "tag": "release/0.5.12-fork.2",
-      "sha256": "69811560aa8c317267e082888aec29e7ab34d6faebc80c118fb2f4a3003e520c",
-      "size": 66185724,
+      "tag": "release/0.5.12-fork.3",
+      "sha256": "f90e174a1a4b68f855f089be6ebb3fa7e9ef9c60b3af7cce7d19f58d9bb8f6c4",
+      "size": 66185700,
       "features": [
         "hidrpcWheel",
         "refreshRegions",
