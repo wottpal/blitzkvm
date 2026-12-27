@@ -212,7 +212,8 @@ struct DeviceSettingsView: View {
         let builds = model.builds.map(\.build)
         guard let recommended = model.recommended ?? builds.first else {
             return SetupRow(symbol: "cpu", tint: .indigo, title: "Firmware", row: row,
-                            content: RowContent(detail: "This build of the app doesn't include firmware."), retry: model.refresh)
+                            content: RowContent(detail: model.deviceModel == nil ? "This version of BlitzKVM has no firmware for this model."
+                                                    : "This build of the app doesn't include firmware."), retry: model.refresh)
         }
         func install(_ build: FirmwareBuild) -> () -> Void { { confirming = .firmware(build) } }
         func choices(installed: FirmwareBuild?) -> [RowAction] {

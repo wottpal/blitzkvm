@@ -12,6 +12,8 @@ public struct FirmwareBuild: Decodable, Equatable, Identifiable {
     }
 
     public var kind: Kind
+    /// The models it runs on (DeviceModel.id): one build can serve several.
+    public var models: [String]
     /// The release tag, e.g. "release/0.5.9-fork.4".
     public var tag: String
     public var sha256: String
@@ -20,8 +22,9 @@ public struct FirmwareBuild: Decodable, Equatable, Identifiable {
     /// device listing more runs a newer build.
     public var features: Set<String>?
 
-    public init(kind: Kind, tag: String, sha256: String, size: Int, features: Set<String>? = nil) {
+    public init(kind: Kind, models: [String] = [DeviceModel.jetKVM.id], tag: String, sha256: String, size: Int, features: Set<String>? = nil) {
         self.kind = kind
+        self.models = models
         self.tag = tag
         self.sha256 = sha256
         self.size = size
@@ -29,6 +32,8 @@ public struct FirmwareBuild: Decodable, Equatable, Identifiable {
     }
 
     public var id: String { tag }
+
+    public func runs(on model: DeviceModel?) -> Bool { model.map { models.contains($0.id) } ?? false }
 
     /// "0.5.9-fork.4"
     public var version: String { tag.hasPrefix("release/") ? String(tag.dropFirst(8)) : tag }

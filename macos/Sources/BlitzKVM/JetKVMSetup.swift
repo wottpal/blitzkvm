@@ -36,9 +36,13 @@ final class JetKVMSetupModel: ObservableObject {
     let approvals: ApprovalsSetupModel
     /// The firmware has the approval broker; nil until checked.
     @Published private(set) var hasApprovals: Bool?
-    /// The firmware builds this app ships, the recommended BlitzKVM
-    /// build first.
-    let builds: [(build: FirmwareBuild, binary: URL)] = JetKVMSetupModel.bundledFirmware()
+    /// What the device is, once checked; nil for a model this version doesn't
+    /// know, which is offered no firmware.
+    @Published private(set) var deviceModel: DeviceModel? = .jetKVM
+    private let bundled = JetKVMSetupModel.bundledFirmware()
+    /// The firmware builds this app ships for this model, the recommended
+    /// BlitzKVM build first.
+    var builds: [(build: FirmwareBuild, binary: URL)] { bundled.filter { $0.build.runs(on: deviceModel) } }
 
     var recommended: FirmwareBuild? { builds.first { $0.build.kind == .blitzkvm }?.build }
 
@@ -84,6 +88,7 @@ final class JetKVMSetupModel: ObservableObject {
     var summary: SetupSummary {
         var firmwareUpToDate: Bool?
         switch firmware.value {
+        case _ where deviceModel == nil: firmwareUpToDate = nil // no build to compare with
         case .bundled(let build)?: firmwareUpToDate = build == recommended
         case .otherBlitzKVM?, .stock?: firmwareUpToDate = false
         case .newerBlitzKVM?: firmwareUpToDate = true // nothing newer to install
@@ -104,13 +109,16 @@ final class JetKVMSetupModel: ObservableObject {
         guard let engine = controller?.engine else { return }
         do {
             let version = try await engine.call("getLocalVersion", as: LocalVersion.self)
+            let known = DeviceModel.reporting(sku: version.sku)
+            if known == nil, deviceModel != nil { AppLog.log("firmware: no build for this model (\(version.sku ?? ""))") }
+            deviceModel = known
             // Only the BlitzKVM firmware answers this.
             let hasEncoderControl = (try? await engine.call("getVideoEncoderParams", as: JSONValue.self)) != nil
             let features = (try? await engine.call("getFirmwareFeatures", as: [String].self)) ?? []
             var installed: String?
             var guardVerdict: InstallGuard.Verdict?
-            if ssh, let shell {
-                installed = JetKVMSSH.sha256(fromSumOutput: try await shell.run("sha256sum /userdata/jetkvm/bin/jetkvm_app"))
+            if ssh, let shell, let known {
+                installed = JetKVMSSH.sha256(fromSumOutput: try await shell.run(known.firmware.hashCommand))
                 guardVerdict = await settleGuard(shell)
             }
             firmware.value = FirmwareState.evaluate(hasEncoderControl: hasEncoderControl, appVersion: version.appVersion,
@@ -190,37 +198,38 @@ final class JetKVMSetupModel: ObservableObject {
     /// The installed build is kept as `jetkvm_app.backup`, and the boot guard
     /// (InstallGuard) puts it back if the new one doesn't start.
     func installFirmware(_ build: FirmwareBuild) {
-        guard let bundled = builds.first(where: { $0.build == build }), !firmware.isWorking else { return }
+        guard let deviceModel, let bundled = builds.first(where: { $0.build == build }), !firmware.isWorking else { return }
+        let layout = deviceModel.firmware
         Task {
             do {
                 firmware.error = nil
                 firmware.progress = "Turning on SSH…"
                 let shell = try await ensureShell()
+                // The SKU is only what the firmware says it runs on.
+                let machine = try await shell.run("uname -m").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard machine == deviceModel.machine else {
+                    throw SetupError("This isn't a \(deviceModel.name) (its processor is \(machine)). Nothing was installed.")
+                }
                 firmware.progress = "Uploading the firmware…"
                 let upload = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).gz")
                 defer { try? FileManager.default.removeItem(at: upload) }
                 try await Task.detached { try FirmwareBuild.gzip(xz: bundled.binary, to: upload) }.value
-                let part = "/userdata/jetkvm/jetkvm_app.update.part"
-                let sum = try await shell.run("gunzip -c > \(part) && sha256sum \(part)", input: upload, timeout: 600)
+                let sum = try await shell.run(layout.uploadCommand, input: upload, timeout: 600)
                 guard JetKVMSSH.sha256(fromSumOutput: sum) == bundled.build.sha256.lowercased() else {
-                    _ = try? await shell.run("rm -f \(part)")
+                    _ = try? await shell.run(layout.discardCommand)
                     throw SetupError("The upload arrived damaged. Nothing was installed.")
                 }
                 firmware.progress = "Restarting the JetKVM…"
-                var arm = ""
+                var arm: String?
                 if let guardScript = Self.guardScript {
                     _ = try await shell.run(InstallGuard.installCommand, input: guardScript)
-                    arm = InstallGuard.armCommand + " && "
+                    arm = InstallGuard.armCommand
                 }
-                // The reboot outlives the SSH session only with its output
-                // redirected: a write to the closed channel kills it.
-                _ = try await shell.run("cp -f /userdata/jetkvm/bin/jetkvm_app /userdata/jetkvm/jetkvm_app.backup && "
-                    + "mv -f \(part) /userdata/jetkvm/jetkvm_app.update && \(arm)sync && "
-                    + "(sleep 1; reboot) > /dev/null 2>&1 &")
+                _ = try await shell.run(layout.activateCommand(arming: arm))
                 try await waitForRestart()
                 firmware.progress = nil
                 refresh()
-                if !arm.isEmpty { followGuard(shell) }
+                if arm != nil { followGuard(shell) }
             } catch {
                 firmware.progress = nil
                 firmware.error = Self.describe(error)
@@ -657,6 +666,7 @@ final class JetKVMSetupModel: ObservableObject {
                 "browserAccess": hasBrowserAccessSwitch == false ? "no switch" : text(browserAccess),
                 "clipboard": hasHostLink == false ? "no USB link" : text(clipboard),
                 "approvals": hasApprovals == false ? "no broker" : text(approvals.row),
+                "model": deviceModel?.name ?? "unknown",
                 "bundledFirmware": builds.map(\.build.title)]
     }
 
@@ -664,6 +674,8 @@ final class JetKVMSetupModel: ObservableObject {
 
     private struct LocalVersion: Decodable {
         var appVersion: String
+        /// The model, from firmware 0.5.11 on.
+        var sku: String?
     }
 
     /// getDevModeState's and getBrowserAccessState's result.

@@ -288,6 +288,64 @@ final class DeviceLibraryTests: XCTestCase {
         XCTAssertEqual(DeviceStore(url: url).devices, [saved])
     }
 
+    /// A newer version's file survives this one: keys it doesn't know stay on
+    /// their device, and an entry it can't read stays in the file, without
+    /// taking the others down.
+    func testNewerFileSurvivesSaving() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data("""
+        [{"id":"a","name":"Mac","addresses":["10.0.0.1"],"modifierProfile":"mac","invertScroll":false,"matchWindowRefresh":90,
+          "matchWindowScale":0.67,"lastConnected":"2026-12-27T20:00:00Z","model":"other","options":{"x":[1,true,null,"y"]}},
+         {"id":"b","kind":"something new"},
+         {"id":"c","name":"PC","addresses":["10.0.0.3"],"modifierProfile":"pc","invertScroll":true}]
+        """.utf8).write(to: url)
+        let store = DeviceStore(url: url)
+        XCTAssertEqual(store.devices.map(\.id), ["a", "c"])
+        XCTAssertEqual(store.unreadableCount, 1)
+        var mac = try XCTUnwrap(store.device(id: "a"))
+        mac.name = "Studio"
+        mac.matchWindowRefresh = nil // cleared, so it must not come back
+        store.upsert(mac)
+        try store.save()
+
+        func entries() throws -> [[String: JSONValue]] { try JSONDecoder().decode([[String: JSONValue]].self, from: Data(contentsOf: url)) }
+        var saved = try entries()
+        XCTAssertEqual(saved.map { $0["id"] }, [.string("a"), .string("c"), .string("b")])
+        XCTAssertEqual(saved[0]["name"], .string("Studio"))
+        XCTAssertEqual(saved[0]["model"], .string("other"))
+        XCTAssertEqual(saved[0]["options"], .object(["x": .array([.number(1), .bool(true), .null, .string("y")])]))
+        XCTAssertNil(saved[0]["matchWindowRefresh"])
+        XCTAssertEqual(saved[2], ["id": .string("b"), "kind": .string("something new")])
+        let reloaded = DeviceStore(url: url)
+        XCTAssertEqual(reloaded.devices, store.devices)
+
+        // A removed device takes its keys along.
+        reloaded.remove(id: "a")
+        try reloaded.save()
+        saved = try entries()
+        XCTAssertEqual(saved.map { $0["id"] }, [.string("c"), .string("b")])
+    }
+
+    /// Something that isn't a device list is still set aside, not overwritten.
+    func testUnreadableFileIsSetAside() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("devices.json")
+        try Data(#"{"not":"a list"}"#.utf8).write(to: url)
+        XCTAssertEqual(DeviceStore(url: url).devices, [])
+        let files = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        XCTAssertEqual(files.count, 1)
+        XCTAssertTrue(files[0].hasPrefix("devices.json.unreadable-"), files[0])
+    }
+
+    /// Device.CodingKeys names each stored property.
+    func testEveryDevicePropertyIsSaved() {
+        let properties = Mirror(reflecting: Device(name: "", addresses: [])).children.compactMap(\.label)
+        XCTAssertEqual(Set(properties), Set(Device.CodingKeys.allCases.map(\.rawValue)))
+    }
+
     func testStoreRoundTrips() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("devices.json")
         let store = DeviceStore(url: url)
@@ -749,7 +807,7 @@ final class JetKVMSetupTests: XCTestCase {
                                               bundled: [known, stock], features: ["hostLink", "approvals"]), .newerBlitzKVM)
         XCTAssertEqual(FirmwareState.evaluate(hasEncoderControl: true, appVersion: "0.5.9", installedSHA256: String(repeating: "cd", count: 32),
                                               bundled: [known, stock], features: ["hostLink"]), .otherBlitzKVM)
-        XCTAssertEqual(try FirmwareBuild.manifest(Data(#"{"builds":[{"kind":"blitzkvm","tag":"t","sha256":"ab","size":1,"features":["a"]}]}"#.utf8))
+        XCTAssertEqual(try FirmwareBuild.manifest(Data(#"{"builds":[{"kind":"blitzkvm","models":["jetkvm"],"tag":"t","sha256":"ab","size":1,"features":["a"]}]}"#.utf8))
                         .first?.features, ["a"])
         XCTAssertEqual(fork.title, "BlitzKVM 0.5.9-fork.4")
         XCTAssertEqual(stock.title, "JetKVM 0.5.9")
@@ -828,7 +886,7 @@ final class JetKVMSetupTests: XCTestCase {
         check.waitUntilExit()
         XCTAssertEqual(check.terminationStatus, 0, "sh -n \(bundled.path)")
         let script = try String(contentsOf: bundled, encoding: .utf8)
-        for path in [InstallGuard.marker, InstallGuard.log, "/userdata/jetkvm/jetkvm_app.backup"] {
+        for path in [InstallGuard.marker, InstallGuard.log, DeviceModel.jetKVM.firmware.backup, DeviceModel.jetKVM.firmware.update] {
             XCTAssertTrue(script.contains(path), path)
         }
         let fork = macos.appendingPathComponent("../../kvm/scripts/fork/install_guard.sh")
@@ -841,6 +899,49 @@ final class JetKVMSetupTests: XCTestCase {
         let builds = try FirmwareBuild.manifest(Data(contentsOf: url))
         XCTAssertEqual(builds.map(\.kind), [.blitzkvm, .stock], "the recommended build first")
         XCTAssertTrue(builds.allSatisfy { $0.sha256.count == 64 && $0.size > 0 })
+        // A build names models the app knows, each model has one build of a
+        // kind, and no two builds end up in one file.
+        for build in builds {
+            XCTAssertFalse(build.models.isEmpty, build.title)
+            for id in build.models { XCTAssertTrue(DeviceModel.all.contains { $0.id == id }, "\(build.title): unknown model \(id)") }
+        }
+        for model in DeviceModel.all {
+            let kinds = builds.filter { $0.runs(on: model) }.map(\.kind)
+            XCTAssertEqual(Set(kinds).count, kinds.count, model.name)
+            XCTAssertTrue(kinds.contains(.blitzkvm), model.name)
+        }
+        XCTAssertEqual(Set(builds.map(\.fileName)).count, builds.count)
+        XCTAssertEqual(Set(builds.map(\.id)).count, builds.count)
+    }
+
+    /// Every JetKVM v2 gets the same firmware as before it reported a model;
+    /// other hardware gets none.
+    func testDeviceModelFromSKU() {
+        for sku in [nil, "", "jetkvm-v2", "jetkvm-v2-sdmmc"] as [String?] {
+            XCTAssertEqual(DeviceModel.reporting(sku: sku), .jetKVM, sku ?? "none")
+        }
+        for sku in ["jetkvm-mini-ethernet", "jetkvm-mini-wireless", "nanokvm-pro", "jetkvm", "v2"] {
+            XCTAssertNil(DeviceModel.reporting(sku: sku), sku)
+            XCTAssertFalse(fork.runs(on: DeviceModel.reporting(sku: sku)), sku)
+        }
+        XCTAssertTrue(fork.runs(on: .jetKVM) && stock.runs(on: .jetKVM))
+        let other = FirmwareBuild(kind: .blitzkvm, models: ["other"], tag: "t", sha256: "ab", size: 1)
+        XCTAssertFalse(other.runs(on: .jetKVM))
+        XCTAssertEqual(Set(DeviceModel.all.map(\.id)).count, DeviceModel.all.count)
+    }
+
+    /// The commands an install runs on the JetKVM, to the letter: a wrong
+    /// path here can leave one without firmware.
+    func testJetKVMInstallCommands() throws {
+        let layout = DeviceModel.jetKVM.firmware
+        XCTAssertEqual(layout.hashCommand, "sha256sum /userdata/jetkvm/bin/jetkvm_app")
+        XCTAssertEqual(layout.uploadCommand, "gunzip -c > /userdata/jetkvm/jetkvm_app.update.part && sha256sum /userdata/jetkvm/jetkvm_app.update.part")
+        XCTAssertEqual(layout.discardCommand, "rm -f /userdata/jetkvm/jetkvm_app.update.part")
+        let start = "cp -f /userdata/jetkvm/bin/jetkvm_app /userdata/jetkvm/jetkvm_app.backup && "
+            + "mv -f /userdata/jetkvm/jetkvm_app.update.part /userdata/jetkvm/jetkvm_app.update && "
+        XCTAssertEqual(layout.activateCommand(arming: InstallGuard.armCommand),
+                       start + "echo 0 > /userdata/install-guard.armed && sync && (sleep 1; reboot) > /dev/null 2>&1 &")
+        XCTAssertEqual(layout.activateCommand(), start + "sync && (sleep 1; reboot) > /dev/null 2>&1 &")
     }
 
     func testTailscaleState() throws {

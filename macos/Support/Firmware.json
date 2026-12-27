@@ -2,6 +2,7 @@
   "builds": [
     {
       "kind": "blitzkvm",
+      "models": ["jetkvm"],
       "tag": "release/0.5.12-fork.2",
       "sha256": "69811560aa8c317267e082888aec29e7ab34d6faebc80c118fb2f4a3003e520c",
       "size": 66185724,
@@ -19,6 +20,7 @@
     },
     {
       "kind": "stock",
+      "models": ["jetkvm"],
       "tag": "release/0.5.12",
       "sha256": "d60027594d3dd44b0054e17346437be3f07c23ad1aebe2b768ee8c27e7374f85",
       "size": 45656228,
