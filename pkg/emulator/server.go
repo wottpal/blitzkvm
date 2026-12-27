@@ -79,6 +79,9 @@ type Config struct {
 	ReplayH265 string
 	// DeviceVersion reported in device-metadata; default DefaultDeviceVersion.
 	DeviceVersion string
+	// SKU is the model /device/status and getLocalVersion report, as firmware
+	// 0.5.11 and later do; none by default, as in 0.5.9.
+	SKU string
 	// TakeoverCloseDelay is how long a replaced session survives after
 	// otherSessionConnected. Default 1 s, like the device.
 	TakeoverCloseDelay time.Duration
@@ -893,7 +896,11 @@ func (s *Server) handleDeviceStatus(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	isSetup := s.cfg.AuthMode != AuthModeUnset
 	s.mu.Unlock()
-	_ = json.NewEncoder(w).Encode(map[string]bool{"isSetup": isSetup})
+	status := map[string]any{"isSetup": isSetup}
+	if s.cfg.SKU != "" {
+		status["sku"] = s.cfg.SKU
+	}
+	_ = json.NewEncoder(w).Encode(status)
 }
 
 // handleDevice serves GET /device. Like upstream (a protected route) it needs

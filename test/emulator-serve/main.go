@@ -88,6 +88,7 @@ func main() {
 	serveCmd.Flags().BoolVar(&cfg.EncoderPatch, "encoder-patch", false, "Answer get/setVideoEncoderParams like firmware with the desktop encoder patch; frame sizes then follow the parameters, on a plain picture")
 	serveCmd.Flags().BoolVar(&cfg.RefreshRegions, "refresh-regions", false, "Like fork firmware D13: getFirmwareFeatures, autoRefresh and refreshRegions (implies --encoder-patch)")
 	serveCmd.Flags().BoolVar(&cfg.StillScreen, "still-screen", false, "Show a still H.264 test picture that key presses type into")
+	serveCmd.Flags().StringVar(&cfg.SKU, "sku", "", "Model the device reports, e.g. jetkvm-v2 (default: none, like firmware before 0.5.11)")
 	serveCmd.Flags().StringVar(&cfg.Tailscale, "tailscale", emulator.TailscaleRunning, "Tailscale state getTailscaleStatus reports: running, none or needs-login")
 	serveCmd.Flags().IntVar(&cfg.Faults.UploadBytesPerSecond, "upload-rate", 0, "Throttle storage uploads to this many bytes per second")
 	serveCmd.Flags().BoolVar(&cfg.AudioEnabled, "audio-enabled", false, "Start with the device's audio on (setAudioConfig; off by default, as on firmware)")

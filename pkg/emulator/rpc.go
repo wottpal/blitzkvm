@@ -734,9 +734,9 @@ func (sess *session) dispatchRPC(req jsonrpc.Request, urlCheck *mountURLInfo) (r
 		}
 		return ok(nil), nil
 	case "getLocalVersion":
-		return ok(client.LocalVersion{AppVersion: srv.cfg.DeviceVersion, SystemVersion: "0.2.8"}), nil
+		return ok(srv.localVersion()), nil
 	case "getUpdateStatus":
-		local := client.LocalVersion{AppVersion: srv.cfg.DeviceVersion, SystemVersion: "0.2.8"}
+		local := srv.localVersion()
 		return ok(client.UpdateStatus{Local: local, Remote: local}), nil
 	default:
 		return notFound(), nil
@@ -927,4 +927,8 @@ func modifierMask(key byte) (byte, bool) {
 		return 1 << (key - 224), true
 	}
 	return 0, false
+}
+
+func (s *Server) localVersion() client.LocalVersion {
+	return client.LocalVersion{AppVersion: s.cfg.DeviceVersion, SystemVersion: "0.2.8", SKU: s.cfg.SKU}
 }

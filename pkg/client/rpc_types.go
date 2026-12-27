@@ -9,6 +9,8 @@ import (
 type LocalVersion struct {
 	AppVersion    string `json:"appVersion"`
 	SystemVersion string `json:"systemVersion"`
+	// SKU is the device's model, from firmware 0.5.11 on.
+	SKU string `json:"sku,omitempty"`
 }
 
 type UpdateStatus struct {
