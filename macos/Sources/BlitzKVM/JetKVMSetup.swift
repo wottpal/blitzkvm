@@ -118,13 +118,25 @@ final class JetKVMSetupModel: ObservableObject {
         controller?.recordSetup(summary)
     }
 
-    private func checkFirmware(ssh: Bool) async {
-        guard let engine = controller?.engine else { return }
+    /// Asks the device what it is. Without an answer the last one no longer
+    /// counts.
+    private func identify(_ engine: EngineProcess) async throws -> (model: DeviceModel?, version: LocalVersion) {
         do {
             let version = try await engine.call("getLocalVersion", as: LocalVersion.self)
             let model = DeviceModel.reporting(sku: version.sku)
             if model == nil, identity != .unknown { AppLog.log("firmware: no build for this model (\(version.sku ?? ""))") }
             identity = model.map(Identity.known) ?? .unknown
+            return (model, version)
+        } catch {
+            identity = .unchecked
+            throw error
+        }
+    }
+
+    private func checkFirmware(ssh: Bool) async {
+        guard let engine = controller?.engine else { return }
+        do {
+            let (model, version) = try await identify(engine)
             let candidates = builds.map(\.build)
             // Only the BlitzKVM firmware answers this.
             let hasEncoderControl = (try? await engine.call("getVideoEncoderParams", as: JSONValue.self)) != nil
@@ -212,16 +224,17 @@ final class JetKVMSetupModel: ObservableObject {
     /// The installed build is kept as `jetkvm_app.backup`, and the boot guard
     /// (InstallGuard) puts it back if the new one doesn't start.
     func installFirmware(_ build: FirmwareBuild) {
-        guard !firmware.isWorking else { return }
-        guard case .known(let model) = identity, let bundled = builds.first(where: { $0.build == build }) else {
-            firmware.error = "BlitzKVM couldn't tell which device this is. Nothing was installed."
-            return
-        }
-        let layout = model.firmware
+        guard let engine = controller?.engine, let bundled = bundled.first(where: { $0.build == build }), !firmware.isWorking else { return }
         Task {
             do {
                 firmware.error = nil
                 firmware.progress = "Turning on SSH…"
+                // Asked again right before: only a device that says it is a
+                // model the build runs on gets it.
+                guard let model = try await identify(engine).model, build.runs(on: model) else {
+                    throw SetupError("This build isn't for this model. Nothing was installed.")
+                }
+                let layout = model.firmware
                 let shell = try await ensureShell()
                 if let refusal = model.refusal(unameOutput: try await shell.run("uname -m")) { throw SetupError(refusal) }
                 firmware.progress = "Uploading the firmware…"

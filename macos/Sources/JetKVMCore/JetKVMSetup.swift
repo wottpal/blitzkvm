@@ -348,6 +348,10 @@ public struct SetupSummary: Codable, Equatable {
     /// The JetKVM asks for a password.
     public var passwordSet: Bool?
 
+    enum CodingKeys: String, CodingKey, CaseIterable {
+        case firmwareUpToDate, tailscaleConnected, passwordSet
+    }
+
     public init(firmwareUpToDate: Bool? = nil, tailscaleConnected: Bool? = nil, passwordSet: Bool? = nil) {
         self.firmwareUpToDate = firmwareUpToDate
         self.tailscaleConnected = tailscaleConnected

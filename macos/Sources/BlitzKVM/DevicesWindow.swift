@@ -46,7 +46,7 @@ final class DevicesModel: ObservableObject {
         store.remove(id: device.id)
         try? store.save()
         // Another entry for the same device shares the Keychain item.
-        if !store.devices.contains(where: { $0.credentialAccount == device.credentialAccount }) {
+        if !store.uses(credentialAccount: device.credentialAccount) {
             Keychain.deletePassword(account: device.credentialAccount)
         }
         reload()

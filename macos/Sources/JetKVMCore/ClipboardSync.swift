@@ -13,6 +13,10 @@ public struct ClipboardSync: Codable, Equatable {
     /// Syncing; off keeps the key installed.
     public var enabled: Bool
 
+    enum CodingKeys: String, CodingKey, CaseIterable {
+        case user, computerName, hostKey, enabled
+    }
+
     public init(user: String, computerName: String?, hostKey: String, enabled: Bool = true) {
         self.user = user
         self.computerName = computerName

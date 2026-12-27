@@ -106,9 +106,8 @@ public struct Device: Codable, Equatable, Identifiable {
 public final class DeviceStore {
     public let url: URL
     public private(set) var devices: [Device] = []
-    /// What the file says about a device that Device doesn't hold, by its ID;
-    /// in the file's order, should two devices share one.
-    private var unknown: [String: [[String: Any]]] = [:]
+    /// What the file says about a device that Device doesn't hold, by its ID.
+    private var unknown: [String: [String: Any]] = [:]
     /// Entries that aren't devices as this version knows them.
     private var unreadable: [Any] = []
 
@@ -140,31 +139,22 @@ public final class DeviceStore {
         }
         for entry in entries {
             guard let object = entry as? [String: Any], let json = try? JSONSerialization.data(withJSONObject: object),
-                  let device = try? Self.decoder.decode(Device.self, from: json), let held = try? Self.object(device) else {
+                  var device = try? Self.decoder.decode(Device.self, from: json) else {
                 unreadable.append(entry)
                 continue
             }
+            // Two devices with one ID (a file edited by hand) would overwrite
+            // each other.
+            if self.device(id: device.id) != nil { device.id = UUID().uuidString }
             devices.append(device)
-            unknown[device.id, default: []].append(Self.unknownKeys(of: object, held: held))
+            unknown[device.id] = Self.unknownKeys(of: object)
         }
     }
 
     public func save() throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        var seen: [String: Int] = [:]
-        var entries: [[String: Any]] = []
-        for device in devices {
-            let n = seen[device.id, default: 0]
-            seen[device.id] = n + 1
-            var entry = try Self.object(device)
-            if let extras = unknown[device.id], n < extras.count {
-                // What belonged to settings the device no longer has is gone
-                // with them.
-                unknown[device.id]?[n] = Self.add(extras[n], to: &entry)
-            }
-            entries.append(entry)
-        }
-        let kept = !unreadable.isEmpty || unknown.values.contains { $0.contains { !$0.isEmpty } }
+        let entries = try devices.map { try Self.object($0, adding: unknown[$0.id] ?? [:]) }
+        let kept = !unreadable.isEmpty || devices.contains { unknown[$0.id]?.isEmpty == false }
         // As always, unless there is something to keep.
         let data = kept
             ? try JSONSerialization.data(withJSONObject: (entries as [Any]) + unreadable, options: [.prettyPrinted, .sortedKeys])
@@ -185,46 +175,54 @@ public final class DeviceStore {
         return encoder
     }()
 
-    /// A device as the file has it.
-    private static func object(_ device: Device) throws -> [String: Any] {
-        guard let object = try JSONSerialization.jsonObject(with: encoder.encode(device)) as? [String: Any] else {
+    /// A device as the file has it, with what else belongs to it.
+    private static func object(_ device: Device, adding extras: [String: Any]) throws -> [String: Any] {
+        guard var object = try JSONSerialization.jsonObject(with: encoder.encode(device)) as? [String: Any] else {
             throw CocoaError(.coderInvalidValue)
+        }
+        for (key, value) in extras {
+            if settingsKeys[key] == nil {
+                object[key] = value
+            } else if let settings = object[key] as? [String: Any], let more = value as? [String: Any] {
+                object[key] = settings.merging(more) { own, _ in own }
+            }
         }
         return object
     }
 
-    /// The keys of `object` that aren't Device's, also inside its settings
-    /// (one level is all it has), given `held`, the device read from it.
-    private static func unknownKeys(of object: [String: Any], held: [String: Any]) -> [String: Any] {
+    /// Device's keys that hold settings with keys of their own.
+    private static let settingsKeys: [String: Set<String>] = [
+        Device.CodingKeys.setup.rawValue: Set(SetupSummary.CodingKeys.allCases.map(\.rawValue)),
+        Device.CodingKeys.clipboardSync.rawValue: Set(ClipboardSync.CodingKeys.allCases.map(\.rawValue)),
+    ]
+
+    /// The keys of an entry that aren't Device's, also inside its settings.
+    private static func unknownKeys(of object: [String: Any]) -> [String: Any] {
         var found: [String: Any] = [:]
         for (key, value) in object {
             if Device.CodingKeys(rawValue: key) == nil {
                 found[key] = value
-            } else if let inner = value as? [String: Any], let heldInner = held[key] as? [String: Any] {
-                // null is how a setting's own empty key may look.
-                let more = inner.filter { heldInner[$0.key] == nil && !($0.value is NSNull) }
+            } else if let known = settingsKeys[key], let settings = value as? [String: Any] {
+                let more = settings.filter { !known.contains($0.key) }
                 if !more.isEmpty { found[key] = more }
             }
         }
         return found
     }
 
-    /// Adds `extras` to `entry`; returns those that still had a place.
-    private static func add(_ extras: [String: Any], to entry: inout [String: Any]) -> [String: Any] {
-        var added: [String: Any] = [:]
-        for (key, value) in extras {
-            if Device.CodingKeys(rawValue: key) == nil {
-                entry[key] = value
-                added[key] = value
-            } else if let more = value as? [String: Any], let inner = entry[key] as? [String: Any] {
-                entry[key] = inner.merging(more) { held, _ in held }
-                added[key] = more
-            }
+    /// Whether a device here, or an entry this version can't read, uses the
+    /// password stored for `account` (Device.credentialAccount).
+    public func uses(credentialAccount account: String) -> Bool {
+        devices.contains { $0.credentialAccount == account } || unreadable.contains { entry in
+            guard let object = entry as? [String: Any] else { return false }
+            return [Device.CodingKeys.deviceID, .id].contains { object[$0.rawValue] as? String == account }
         }
-        return added
     }
 
     public func upsert(_ device: Device) {
+        // What a newer version added to settings goes with them.
+        if device.setup == nil { unknown[device.id]?[Device.CodingKeys.setup.rawValue] = nil }
+        if device.clipboardSync == nil { unknown[device.id]?[Device.CodingKeys.clipboardSync.rawValue] = nil }
         if let i = devices.firstIndex(where: { $0.id == device.id }) {
             devices[i] = device
         } else {

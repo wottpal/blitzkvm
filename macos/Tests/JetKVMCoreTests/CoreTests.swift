@@ -336,7 +336,7 @@ final class DeviceLibraryTests: XCTestCase {
             #"{"id":"\#(id)","name":"n","addresses":["a"],"modifierProfile":"mac","invertScroll":false,\#(more)}"#
         }
         try Data("""
-        [\(device("a", #""big":9007199254740993,"none":null,"setup":{"passwordSet":true,"tailscaleConnected":null,"future":true}"#)),
+        [\(device("a", #""big":9007199254740993,"none":null,"setup":{"passwordSet":true,"tailscaleConnected":null,"future":true,"empty":null}"#)),
          \(device("twin", #""model":"one""#)), \(device("twin", #""model":"two""#)),
          {"id":"b","big":9007199254740993}]
         """.utf8).write(to: url)
@@ -348,7 +348,7 @@ final class DeviceLibraryTests: XCTestCase {
         try store.save()
         XCTAssertEqual(try object(0)["big"] as? Int64, 9_007_199_254_740_993)
         XCTAssertEqual(try object(0)["none"] as? NSNull, NSNull())
-        XCTAssertEqual(try object(0)["setup"] as? NSDictionary, ["passwordSet": true, "future": true])
+        XCTAssertEqual(try object(0)["setup"] as? NSDictionary, ["passwordSet": true, "future": true, "empty": NSNull()])
         XCTAssertEqual(try (1...2).map { try object($0)["model"] as? String }, ["one", "two"])
         XCTAssertEqual(try object(3)["big"] as? Int64, 9_007_199_254_740_993)
 
@@ -357,15 +357,52 @@ final class DeviceLibraryTests: XCTestCase {
         a.setup = SetupSummary(firmwareUpToDate: true, passwordSet: false)
         store.upsert(a)
         try store.save()
-        XCTAssertEqual(try object(0)["setup"] as? NSDictionary, ["firmwareUpToDate": true, "passwordSet": false, "future": true])
+        XCTAssertEqual(try object(0)["setup"] as? NSDictionary, ["firmwareUpToDate": true, "passwordSet": false, "future": true, "empty": NSNull()])
         a.setup = nil
         store.upsert(a)
-        try store.save()
-        XCTAssertNil(try object(0)["setup"])
         a.setup = SetupSummary(passwordSet: true)
         store.upsert(a)
         try store.save()
         XCTAssertEqual(try object(0)["setup"] as? NSDictionary, ["passwordSet": true])
+        a.setup = nil
+        store.upsert(a)
+        try store.save()
+        XCTAssertNil(try object(0)["setup"])
+    }
+
+    /// Two devices with one ID, from a file edited by hand, can be changed and
+    /// removed one at a time.
+    func testDevicesWithOneIDAreKeptApart() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try JSONEncoder().encode([Device(id: "twin", name: "one", addresses: ["a"], deviceID: "1"),
+                                  Device(id: "twin", name: "two", addresses: ["b"], deviceID: "2")]).write(to: url)
+        let store = DeviceStore(url: url)
+        XCTAssertEqual(store.devices.map(\.name), ["one", "two"])
+        var second = store.devices[1]
+        second.name = "renamed"
+        store.upsert(second)
+        XCTAssertEqual(store.devices.map(\.name), ["one", "renamed"])
+        XCTAssertEqual(store.devices.map(\.deviceID), ["1", "2"])
+        store.remove(id: store.devices[0].id)
+        try store.save()
+        XCTAssertEqual(DeviceStore(url: url).devices, [second])
+    }
+
+    /// Deleting a device keeps the password another entry uses, one this
+    /// version can't read included.
+    func testStoredPasswordIsInUse() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data("""
+        [{"id":"a","name":"n","addresses":["a"],"modifierProfile":"mac","invertScroll":false,"deviceID":"kvm"},
+         {"id":"b","deviceID":"kvm","addresses":"in some new form"}]
+        """.utf8).write(to: url)
+        let store = DeviceStore(url: url)
+        store.remove(id: "a")
+        XCTAssertTrue(store.uses(credentialAccount: "kvm"))
+        XCTAssertTrue(store.uses(credentialAccount: "b"))
+        XCTAssertFalse(store.uses(credentialAccount: "a"))
     }
 
     /// Without anything to keep, the file is written as it always was.
@@ -398,10 +435,12 @@ final class DeviceLibraryTests: XCTestCase {
         XCTAssertTrue(files[0].hasPrefix("devices.json.unreadable-"), files[0])
     }
 
-    /// Device.CodingKeys names each stored property.
+    /// The CodingKeys name each stored property.
     func testEveryDevicePropertyIsSaved() {
-        let properties = Mirror(reflecting: Device(name: "", addresses: [])).children.compactMap(\.label)
-        XCTAssertEqual(Set(properties), Set(Device.CodingKeys.allCases.map(\.rawValue)))
+        func properties(_ value: Any) -> Set<String> { Set(Mirror(reflecting: value).children.compactMap(\.label)) }
+        XCTAssertEqual(properties(Device(name: "", addresses: [])), Set(Device.CodingKeys.allCases.map(\.rawValue)))
+        XCTAssertEqual(properties(SetupSummary()), Set(SetupSummary.CodingKeys.allCases.map(\.rawValue)))
+        XCTAssertEqual(properties(ClipboardSync(user: "", computerName: nil, hostKey: "")), Set(ClipboardSync.CodingKeys.allCases.map(\.rawValue)))
     }
 
     func testStoreRoundTrips() throws {
