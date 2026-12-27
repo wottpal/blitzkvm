@@ -48,11 +48,11 @@ jobs:
         working-directory: third_party/openh264-go
         run: go test -count=1 ./...
 
-      # The firmware builds this module with its own Go (1.25): keep it there.
+      # The firmware builds this module with its own Go (1.26): keep it there.
       - name: Test approval module (the firmware's Go)
         working-directory: approval
         env:
-          GOTOOLCHAIN: go1.25.1
+          GOTOOLCHAIN: go1.26.10
         run: go vet ./... && go test -race -count=1 ./...
 
       - name: ApprovalKit (Swift)
