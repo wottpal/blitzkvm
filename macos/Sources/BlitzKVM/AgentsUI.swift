@@ -496,6 +496,10 @@ struct ConnectionDraft: Equatable {
     /// chose for each can't be told any more, so it must not be saved.
     private(set) var isStale = false
 
+    /// Whether a confirmation for `connection` is still about this draft: it
+    /// may have changed, or started over, behind the sheet.
+    func isStill(_ connection: AgentConnection) -> Bool { !isStale && result == connection }
+
     /// JetKVMs got their own IDs meanwhile: what was chosen follows, as it
     /// does in the saved connection (AgentConnection.adopt).
     mutating func follow(_ devices: [AgentDevice]) {
@@ -612,10 +616,13 @@ private struct ConnectionEditor: View {
         .padding(mode == .first ? 0 : 20)
         .frame(width: mode == .first ? 500 : 540)
         .sheet(item: $approving) { decision in
-            DecisionSheet(decision: decision) { if problem == nil { save(result) } }
+            DecisionSheet(decision: decision) {
+                if case .admin(let confirmed) = decision, problem == nil, draft.isStill(confirmed) { save(confirmed) }
+            }
         }
         .onChange(of: model.devices) {
             draft.follow(model.devices)
+            if case .admin(let asked)? = approving, !draft.isStill(asked) { approving = nil }
             // The first one has no Cancel: it starts over.
             if draft.isStale, mode == .first { draft = ConnectionDraft(original, devices: model.devices) }
         }

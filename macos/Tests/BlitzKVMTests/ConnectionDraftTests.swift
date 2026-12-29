@@ -42,6 +42,28 @@ final class ConnectionDraftTests: XCTestCase {
         XCTAssertEqual(draft.result, AgentConnection(id: draft.connection.id, name: "a"))
     }
 
+    /// Admin was asked for one thing; what is there now is another.
+    func testAConfirmationIsForWhatItShowed() {
+        let shown = ["e1", "e2"].map { AgentDevice(id: $0, name: $0, entryIDs: [$0], isKnown: false) }
+        let merged = [AgentDevice(id: "d3", name: "e1", entryIDs: ["e1", "e2"])]
+        let original = AgentConnection(name: "a")
+        var draft = ConnectionDraft(original, devices: shown)
+        draft.connection.scope = .selected
+        draft.select("e2", false)
+        draft.choose(.role(.admin), for: "e1")
+        let asked = draft.result
+        XCTAssertTrue(draft.isStill(asked))
+        draft.follow(merged)
+        XCTAssertFalse(draft.isStill(asked), "stale")
+        XCTAssertFalse(ConnectionDraft(original, devices: merged).isStill(asked), "started over")
+        // Also when a plain ID arrives: the sheet named the old one.
+        var plain = ConnectionDraft(original, devices: shown)
+        plain.choose(.role(.admin), for: "e1")
+        let before = plain.result
+        plain.follow([AgentDevice(id: "d1", name: "e1", entryIDs: ["e1"]), shown[1]])
+        XCTAssertFalse(plain.isStill(before))
+    }
+
     /// Whatever IDs arrive while the editor is open: the untouched draft is
     /// what is saved already, or can't be saved.
     func testAnUntouchedDraftIsWhatIsSaved() {
