@@ -28,6 +28,7 @@ Numbers and methods: [BENCHMARKS.md](BENCHMARKS.md).
 
 - A Mac with Apple silicon on macOS 14 or later (the app is arm64-only).
 - A JetKVM on firmware 0.5.9 to 0.5.12, JetKVM's own build or the [BlitzKVM firmware](#blitzkvm-firmware). Tested with the JetKVM v2, the only device supported so far ([docs/DEVICES.md](docs/DEVICES.md): what it takes to add others).
+- To open a computer's BIOS or install an operating system on it: power for the JetKVM that stays on while that computer restarts, from a powered USB hub between the two or a supply of its own. Many computers switch their USB ports off during a restart, and a JetKVM powered from one is back only after the BIOS.
 
 ## Install
 
@@ -160,8 +161,9 @@ The BlitzKVM firmware is JetKVM's open-source firmware ([jetkvm/kvm](https://git
 - STUN servers for the app's own sessions, so it can reach the JetKVM past the Tailscale it runs itself.
 - Hardening: malformed input can't crash it, password guesses run one at a time, keystrokes stay out of its logs, and an API token (JetKVM's access for scripts and AI agents) can't turn approvals or the USB link on or off. What it had against other websites is part of JetKVM's own firmware now.
 - A switch, in Device Settings › JetKVM, that turns off the web interface for browsers while this app keeps connecting.
-- An opt-in USB network link to the computer, for clipboard sync. The device runs its own network stack there, so none of its services (web interface, SSH) is reachable from the computer over the cable; while remote approvals are on, one port there takes the computer's approval daemon, which speaks only the approval protocol.
+- An opt-in USB network link to the computer, for clipboard sync. The device runs its own network stack there, so none of its services (web interface, SSH) is reachable from the computer over the cable; while remote approvals are on, one port there takes the computer's approval daemon, which speaks only the approval protocol. The computer sees the link as one more network card, without internet: when you install an operating system there, pick the real card.
 - The approval broker for remote approvals (D20): it checks signatures, offers requests to your devices, and clicks or types for an approved screen request with the session's input blocked and no key in its logs.
+- For scripts and AI agents on JetKVM's API and MCP server: typing with another keyboard layout for one call, pressing a key again and again for up to 30 seconds to reach the BIOS, a SHA-256 check for downloaded images, the JetKVM's uptime, and a video state that says when the capture is asleep and its values may be old ([`API.md`](https://github.com/wottpal/kvm/blob/dev/API.md#set-up-a-computer)).
 
 Install it from Device Settings › JetKVM (one button; the previous build stays on the device as a backup), and switch back to JetKVM's own release from the same menu. From 0.5.10-fork.1 on the BlitzKVM firmware doesn't update itself (the fork's D21), so JetKVM's automatic updates no longer replace it; it follows JetKVM's releases with its own (0.5.12-fork.1 carries JetKVM 0.5.12 and its development up to 27 December 2026). Installing any firmware other than JetKVM's own is at your own risk.
 
