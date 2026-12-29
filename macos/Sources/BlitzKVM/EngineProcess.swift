@@ -18,7 +18,25 @@ protocol EngineProcessDelegate: AnyObject {
     func engine(_ engine: EngineProcess, didReceiveClipboard items: [String: Data])
     func engine(_ engine: EngineProcess, didUpdateClipboardState state: String, message: String?)
     func engine(_ engine: EngineProcess, didReportClipboardSetup step: String)
+    /// What the JetKVM says about AI agents: its event ("apiActivity",
+    /// "apiAccessState") and the event's parameters.
+    func engine(_ engine: EngineProcess, didReceiveAgentEvent method: String, params: [String: Any])
     func engineDidRestart(_ engine: EngineProcess, reason: String)
+}
+
+/// For a session that only makes calls.
+extension EngineProcessDelegate {
+    func engine(_ engine: EngineProcess, didReceive header: AccessUnitHeader, data: Data) {}
+    func engine(_ engine: EngineProcess, didReceiveAudio frame: Data) {}
+    func engine(_ engine: EngineProcess, didUpdateStats stats: [String: Any]) {}
+    func engine(_ engine: EngineProcess, didFinishCommand id: Int64, error: String?, invalid: String?) {}
+    func engine(_ engine: EngineProcess, didReceiveSerial text: String) {}
+    func engine(_ engine: EngineProcess, didUpdateUpload progress: UploadProgress) {}
+    func engine(_ engine: EngineProcess, didReceiveClipboard items: [String: Data]) {}
+    func engine(_ engine: EngineProcess, didUpdateClipboardState state: String, message: String?) {}
+    func engine(_ engine: EngineProcess, didReportClipboardSetup step: String) {}
+    func engine(_ engine: EngineProcess, didReceiveAgentEvent method: String, params: [String: Any]) {}
+    func engineDidRestart(_ engine: EngineProcess, reason: String) {}
 }
 
 struct EngineError: LocalizedError {
@@ -270,6 +288,10 @@ final class EngineProcess {
         case "clipboardSetup":
             guard let step = object["message"] as? String else { return }
             DispatchQueue.main.async { self.delegate?.engine(self, didReportClipboardSetup: step) }
+        case "agent":
+            guard let event = object["agent"] as? [String: Any], let method = event["method"] as? String else { return }
+            let params = event["params"] as? [String: Any] ?? [:]
+            DispatchQueue.main.async { self.delegate?.engine(self, didReceiveAgentEvent: method, params: params) }
         case "stats":
             // {"stats": {"stats": {...client stats...}, "engineDroppedUnits": n}}
             guard let wrapper = object["stats"] as? [String: Any] else { return }

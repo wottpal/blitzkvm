@@ -3,7 +3,7 @@ import Foundation
 /// A saved JetKVM. Addresses are tried in order (e.g. LAN IP, mDNS name,
 /// VPN/MagicDNS name); the JetKVM `deviceId` pins the identity so a stored
 /// password is only ever sent to the device it belongs to.
-public struct Device: Codable, Equatable, Identifiable {
+public struct Device: Codable, Equatable, Identifiable, Sendable {
     public var id: String
     public var name: String
     public var addresses: [String]
@@ -99,6 +99,21 @@ public struct Device: Codable, Equatable, Identifiable {
     }
 }
 
+/// ~/Library/Application Support/BlitzKVM, or $BLITZKVM_FOLDER for tests of
+/// the whole app beside the user's own.
+public enum AppFolder {
+    private static let override = ProcessInfo.processInfo.environment["BLITZKVM_FOLDER"].flatMap { $0.isEmpty ? nil : $0 }
+
+    public static var isOverridden: Bool { override != nil }
+
+    public static var url: URL {
+        if let override { return URL(fileURLWithPath: override, isDirectory: true) }
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        return base.appendingPathComponent("BlitzKVM", isDirectory: true)
+    }
+}
+
 /// Persists the device list as JSON (Application Support). A newer version of
 /// the app may have written it: what this one doesn't know (other keys of a
 /// device or of its settings, a device it can't read) is left out of
@@ -114,6 +129,10 @@ public final class DeviceStore {
     /// can tell.
     private var sharedIDs: Set<String> = []
 
+    /// `devices` are all there are: the file could be read, with every entry.
+    public var isComplete: Bool { !fileWasUnreadable && unreadable.isEmpty }
+    private var fileWasUnreadable = false
+
     /// How many devices in the file this version can't show.
     public var unreadableCount: Int { unreadable.count }
 
@@ -122,10 +141,16 @@ public final class DeviceStore {
         load()
     }
 
-    public static func defaultURL() -> URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        return base.appendingPathComponent("BlitzKVM", isDirectory: true).appendingPathComponent("devices.json")
+    public static func defaultURL() -> URL { AppFolder.url.appendingPathComponent("devices.json") }
+
+    /// The devices in `url` as they are now, for a process that only reads
+    /// them: unlike load(), it never moves a file it can't read.
+    public static func read(_ url: URL) -> [Device] {
+        guard let data = try? Data(contentsOf: url), let entries = (try? JSONSerialization.jsonObject(with: data)) as? [Any] else { return [] }
+        return entries.compactMap { entry in
+            guard let json = try? JSONSerialization.data(withJSONObject: entry) else { return nil }
+            return try? decoder.decode(Device.self, from: json)
+        }
     }
 
     public func load() {
@@ -137,6 +162,7 @@ public final class DeviceStore {
         guard let entries = try? JSONSerialization.jsonObject(with: data) as? [Any] else {
             // Never let the next save() overwrite a file we could not read:
             // keep it aside for recovery.
+            fileWasUnreadable = true
             let backup = url.appendingPathExtension("unreadable-\(Int(Date().timeIntervalSince1970))")
             try? FileManager.default.moveItem(at: url, to: backup)
             return

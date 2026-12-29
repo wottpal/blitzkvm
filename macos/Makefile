@@ -49,7 +49,7 @@ EMULATOR_ADDR ?= 127.0.0.1:18080
 # bin/jetkvm_app; JetKVM's own release is downloaded once at build time.
 FORK_BINARY ?= $(abspath ../../kvm/bin/jetkvm_app)
 
-.PHONY: app engine swift icon firmware licenses remote release test selftest selftest-extras selftest-stalls selftest-fullscreen selftest-refresh selftest-audio selftest-roaming selftest-update run install notarize clean
+.PHONY: app engine swift icon firmware licenses remote release test selftest selftest-agents selftest-extras selftest-stalls selftest-fullscreen selftest-refresh selftest-audio selftest-roaming selftest-update run install notarize clean
 
 engine:
 	cd .. && GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o macos/build/blitzkvm-engine ./cmd/blitzkvm-engine
@@ -139,6 +139,13 @@ selftest: app
 		test $$status -eq 0 && grep -q '"codec" : "H.265"' build/selftest-h265.json || { cat build/selftest-h265.json; echo "H.265 decode failed"; exit 1; }; \
 	else echo "ffmpeg not installed: H.265 pass skipped"; fi; \
 	echo "selftest passed: video (H.264 live pattern, H.265 clip), keyboard and pointer input, and engine recovery verified"
+
+# Agent access end to end: tokens, the Keychain and the MCP bridge against
+# emulated JetKVMs, in a folder and with Keychain items of its own.
+selftest-agents: engine
+	cd .. && go build -o macos/build/emulator-serve ./test/emulator-serve
+	@dir=$$(mktemp -d) && BLITZKVM_FOLDER="$$dir" BLITZKVM_ENGINE="$(CURDIR)/build/blitzkvm-engine" \
+		BLITZKVM_EMULATOR="$(CURDIR)/build/emulator-serve" swift test --filter AgentsServiceTests; status=$$?; rm -rf "$$dir"; exit $$status
 
 # The picture must never stand still while frames arrive. Against an
 # emulator with the patched firmware's keyframe policy (one a minute, or on

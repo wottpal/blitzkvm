@@ -6,6 +6,7 @@ import SwiftUI
 /// the app needs.
 enum SettingsTab: String, CaseIterable {
     case general = "General"
+    case agents = "Agents"
     case approvals = "Approvals"
     case permissions = "Permissions"
     case shortcuts = "Shortcuts"
@@ -14,6 +15,7 @@ enum SettingsTab: String, CaseIterable {
         switch self {
         case .general: "gearshape"
         case .shortcuts: "keyboard"
+        case .agents: "sparkles"
         case .approvals: "checkmark.shield"
         case .permissions: "hand.raised"
         }
@@ -31,6 +33,8 @@ enum SettingsTab: String, CaseIterable {
             })
         case .shortcuts:
             AnyView(SettingsPane { ShortcutsSettings(store: LocalShortcuts.shared) })
+        case .agents:
+            AgentsUI.settings(AgentsService.shared)
         case .approvals:
             AnyView(SettingsPane { ApprovalsSettings(service: .shared) })
         case .permissions:

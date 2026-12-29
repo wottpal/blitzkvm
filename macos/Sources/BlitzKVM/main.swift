@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import JetKVMCore
 
 /// AppKit drops keyUp events while ⌘ is held before they reach any view, so a
@@ -58,12 +59,14 @@ struct Options {
     /// Self-test: play the device's audio (silently) and expect this codec
     /// ("opus", "pcmu") or none ("none"). Without it, self-tests play none.
     var expectAudio: String?
-    /// `--open settings|shortcuts|approvals|permissions|licenses|devices`: opens that
+    /// `--open settings|shortcuts|agents|approvals|permissions|licenses|devices`: opens that
     /// window (or Settings tab) at launch (and logs its window number, for
     /// `screencapture -l`).
     var openWindow: String?
     /// `--snapshot-approval-panel <dir>`: the panel's samples as PNGs.
     var approvalPanelSnapshots: String?
+    /// `--snapshot-agents <dir>`: the agent screens' samples as PNGs.
+    var agentSnapshots: String?
 
     static func parse(_ args: [String]) -> Options {
         var o = Options()
@@ -111,6 +114,7 @@ struct Options {
             case "--expect-audio": o.expectAudio = next()
             case "--open": o.openWindow = next()
             case "--snapshot-approval-panel": o.approvalPanelSnapshots = next()
+            case "--snapshot-agents": o.agentSnapshots = next()
             case "--window-size":
                 let parts = (next() ?? "").split(separator: "x").compactMap { Double($0) }
                 if parts.count == 2 { o.windowSize = (parts[0], parts[1]) }
@@ -155,6 +159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var pendingSetup = Set<String>()
     /// Devices typed ad hoc (--device) that are saved on first connect.
     private var adHocDeviceIDs = Set<String>()
+    private var libraryChanges: AnyCancellable?
     private var selfTest: SelfTest?
     private var latencyProbe: LatencyProbe?
     /// View › Match Window Refresh (rebuilt when opened).
@@ -166,16 +171,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Self-tests and latency probes: no update checks, library or Keychain.
     private var isSelfTest: Bool { options.selfTestSeconds != nil || options.latencyProbe != nil || isPanelPreview }
-    /// The approval panel with sample requests, and nothing else.
-    private var isPanelPreview: Bool { options.openWindow == "approval-panel" }
+    /// The approval panel or the agent screens with samples, and nothing else.
+    private var isPanelPreview: Bool { options.openWindow == "approval-panel" || options.openWindow == "agents-demo" }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        updater = MainActor.assumeIsolated { Updater(start: !isSelfTest || Updater.feedOverride != nil) }
+        updater = MainActor.assumeIsolated { Updater(start: !isSelfTest && !AppFolder.isOverridden || Updater.feedOverride != nil) }
         // Remote approvals: the JetKVMs this Mac approves for (none in self-tests).
         if !isSelfTest {
             MainActor.assumeIsolated {
                 ApprovalService.shared.deviceWindows = { [weak self] in self?.windows ?? [] }
                 ApprovalService.shared.start()
+            }
+        }
+        if !isSelfTest {
+            AgentsService.shared.onIdentityLearned = { [weak self] entry, id in
+                guard let self, let old = store.device(id: entry), old.deviceID == nil else { return }
+                var device = old
+                device.deviceID = id
+                migrateCredential(from: old, to: device)
+                store.upsert(device)
+                try? store.save()
+                devicesModel.reload()
+            }
+            // Every change of the library, and what it holds now.
+            libraryChanges = devicesModel.$devices.sink { [weak self] _ in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        AgentsService.shared.update(library: self.store.devices, complete: self.store.isComplete)
+                    }
+                }
+            }
+        }
+        NotificationCenter.default.addObserver(forName: AgentsModel.showSettings, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.showSettings()
+                self?.settingsWindow?.select(.agents)
             }
         }
         NotificationCenter.default.addObserver(forName: ApprovalService.showSettings, object: nil, queue: .main) { [weak self] _ in
@@ -196,7 +227,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch options.openWindow {
         case "approval-panel":
             MainActor.assumeIsolated { ApprovalPanelDemo.shared.show() }
-        case "settings", "shortcuts", "approvals", "permissions":
+        case "agents-demo":
+            MainActor.assumeIsolated { AgentsDemo.show() }
+        case "settings", "shortcuts", "approvals", "permissions", "agents":
             showSettings()
             settingsWindow?.select(SettingsTab(rawValue: options.openWindow?.capitalized ?? "") ?? .general)
             AppLog.log("opened settings: window number \(settingsWindow?.window?.windowNumber ?? 0)")
@@ -355,6 +388,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.addressAnswered = answered
         controller.showsSetupOnConnect = pendingSetup.remove(device.id) != nil || options.setup != nil
         if !isSelfTest {
+            controller.servesAgents = true
             controller.onConnected = { [weak self] c in self?.recordConnection(c.device) }
             controller.onCertificateChange = { [weak self] c in self?.recordCertificate(c.device) }
             controller.onIdentityLearned = { [weak self] c, before in
@@ -556,6 +590,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         device.addItem(item("Cancel Paste", #selector(cancelPaste)))
         device.addItem(item("Release All Keys", #selector(releaseAll)))
         device.addItem(item("Capture Keyboard", #selector(toggleCapture)))
+        device.addItem(item("Take Control from Agents", #selector(toggleAgentControl)))
         let shortcuts = item("Enable System Shortcut Capture…", #selector(requestAccessibility))
         shortcuts.toolTip = AccessibilityAccess.guidance
         device.addItem(shortcuts)
@@ -776,6 +811,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let c = current, let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else { return }
         c.paste(text)
     }
+    @objc private func toggleAgentControl() {
+        guard let c = current else { return }
+        c.setPersonControl(!c.agentPresence.personHasControl)
+    }
     /// Device Settings for the current window's device, as a sheet of that
     /// window.
     @objc private func showDeviceSettings() { current?.showSettings() }
@@ -888,6 +927,9 @@ extension AppDelegate: NSMenuItemValidation {
             return c != nil
         case #selector(showDeviceSettings):
             return c != nil
+        case #selector(toggleAgentControl):
+            menuItem.title = c?.agentPresence.personHasControl == true ? "Let Agents Resume" : "Take Control from Agents"
+            return c?.agentPresence.isIdle == false && c?.input.viewOnly == false
         case #selector(openWebUI):
             // Not while JetKVM Setup found browser access off (BlitzKVM firmware D16).
             return c != nil && c?.setup?.browserAccess.value != false
@@ -957,10 +999,15 @@ extension AppDelegate: NSMenuItemValidation {
 // Writing to a crashed helper's pipe must fail with EPIPE, not kill the app.
 signal(SIGPIPE, SIG_IGN)
 
+AgentCommand.runIfAsked(CommandLine.arguments)
 let options = Options.parse(CommandLine.arguments)
 let app = BlitzKVMApplication.shared
 if let directory = options.approvalPanelSnapshots {
     MainActor.assumeIsolated { ApprovalPanelDemo.writeSnapshots(to: directory) }
+    exit(0)
+}
+if let directory = options.agentSnapshots {
+    MainActor.assumeIsolated { AgentsDemo.writeSnapshots(to: directory) }
     exit(0)
 }
 let delegate = AppDelegate(options: options)

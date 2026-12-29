@@ -93,6 +93,16 @@ func (sess *session) dispatchRPC(req jsonrpc.Request, urlCheck *mountURLInfo) (r
 		}
 	}
 
+	if srv.cfg.AgentAccess {
+		params, _ := req.Params.(map[string]any)
+		if result, failure, after, known := srv.apiRPC(req.Method, params); known {
+			if failure != "" {
+				return failed(failure), nil
+			}
+			return ok(result), after
+		}
+	}
+
 	switch req.Method {
 	case "ping":
 		return ok("pong"), nil
@@ -708,6 +718,9 @@ func (sess *session) dispatchRPC(req jsonrpc.Request, urlCheck *mountURLInfo) (r
 		}
 		if srv.cfg.FramePacing {
 			features = append(features, client.FeatureFramePacing)
+		}
+		if srv.cfg.TokenProof {
+			features = append(features, FeatureTokenProof)
 		}
 		if srv.cfg.Approvals {
 			features = append(features, FeatureApprovals)

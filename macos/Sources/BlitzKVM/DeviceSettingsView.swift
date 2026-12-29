@@ -175,6 +175,7 @@ struct DeviceSettingsView: View {
         if model.hasBrowserAccessSwitch == true {
             Section { browserAccessRow }
         }
+        DeviceAgentSections(service: .shared, deviceID: device.deviceID)
     }
 
     // MARK: Editing
@@ -441,6 +442,20 @@ struct DeviceSettingsView: View {
         case .clipboardSetUp: model.setUpClipboard()
         case .clipboardRemove: model.removeClipboard()
         case .clipboardForget: model.removeClipboard(localOnly: true)
+        }
+    }
+}
+
+/// What agents may do on this JetKVM.
+private struct DeviceAgentSections: View {
+    @ObservedObject var service: AgentsService
+    let deviceID: String?
+
+    var body: some View {
+        if let device = service.devices.first(where: { $0.id == deviceID }) {
+            AgentsUI.deviceSections(service, device: device) {
+                NotificationCenter.default.post(name: AgentsModel.showSettings, object: nil)
+            }
         }
     }
 }

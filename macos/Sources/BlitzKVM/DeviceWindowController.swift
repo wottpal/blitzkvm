@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Carbon.HIToolbox
 import CoreVideo
 import IOKit
@@ -22,6 +23,11 @@ final class DeviceWindowController: NSWindowController, NSWindowDelegate, Engine
                                           action: #selector(AppDelegate.requestAccessibility))
     private let hud = HintView()
     private let stallOverlay = StallOverlay()
+    private let agentOverlay = AgentOverlay()
+    /// Agents at work on this computer, and whether a person has control.
+    private(set) var agentPresence = AgentPresence()
+    private var agentNotices: AnyCancellable?
+    private var agentControl: AnyCancellable?
     private let statusBar = NSView()
     private var statusBarHeightConstraint: NSLayoutConstraint!
     private let viewControl = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -676,6 +682,15 @@ final class DeviceWindowController: NSWindowController, NSWindowDelegate, Engine
         bar.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(view)
         container.addSubview(stallOverlay)
+        agentOverlay.translatesAutoresizingMaskIntoConstraints = false
+        agentOverlay.onTakeControl = { [weak self] in self?.setPersonControl(true) }
+        agentOverlay.onResume = { [weak self] in self?.setPersonControl(false) }
+        agentOverlay.onShowAgents = { [weak self] in
+            self?.dismissAgentNotice()
+            NotificationCenter.default.post(name: AgentsModel.showSettings, object: nil)
+        }
+        agentOverlay.onDismissNotice = { [weak self] in self?.dismissAgentNotice() }
+        container.addSubview(agentOverlay)
         container.addSubview(bar)
         container.addSubview(hud)
         bar.isHidden = !Self.showsStatusBar
@@ -685,6 +700,10 @@ final class DeviceWindowController: NSWindowController, NSWindowDelegate, Engine
             stallOverlay.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             stallOverlay.topAnchor.constraint(equalTo: view.topAnchor),
             stallOverlay.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            agentOverlay.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            agentOverlay.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            agentOverlay.topAnchor.constraint(equalTo: view.topAnchor),
+            agentOverlay.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             statusBarHeightConstraint,
             hud.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             hud.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -791,6 +810,7 @@ final class DeviceWindowController: NSWindowController, NSWindowDelegate, Engine
             self?.refreshStatus()
             self?.roam()
             self?.fillFullScreen() // whatever notification was missed
+            self?.expireAgents()
         }
         stallTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.updateStallOverlay() }
         startPathMonitor()
@@ -985,8 +1005,84 @@ final class DeviceWindowController: NSWindowController, NSWindowDelegate, Engine
         pathMonitor?.cancel()
         mediaWindow?.close()
         serialWindow?.close()
+        endAgentAccess()
         engine.stop()
         decoder.reset()
+    }
+
+    // MARK: Agents
+
+    /// The JetKVM this window's session serves agents' tokens for.
+    private var agentDeviceID: String?
+    /// Only the app itself sets agents up, not self-tests.
+    var servesAgents = false
+
+    private func startAgentAccess() {
+        guard servesAgents, agentDeviceID == nil, snapshot.Phase == "connected", let id = snapshot.DeviceID, !id.isEmpty else { return }
+        agentDeviceID = id
+        // View-only sessions change nothing on the device.
+        if !input.viewOnly { AgentsService.shared.connected(id, engine: engine) }
+        agentNotices = AgentsService.shared.$newlyCovered.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.updateAgentOverlay() }
+        // Someone may have control already.
+        agentControl = AgentsService.shared.$access.compactMap { $0[id]?.personHasControl }.first().receive(on: DispatchQueue.main).sink { [weak self] held in
+            guard let self, agentDeviceID == id else { return }
+            agentPresence.personHasControl = held
+            updateAgentOverlay()
+        }
+    }
+
+    private func endAgentAccess() {
+        guard let id = agentDeviceID else { return }
+        agentDeviceID = nil
+        agentNotices = nil
+        agentControl = nil
+        // The JetKVM gives control back when a session ends.
+        agentPresence = AgentPresence()
+        updateAgentOverlay()
+        AgentsService.shared.disconnected(id, engine: engine)
+    }
+
+    func engine(_ engine: EngineProcess, didReceiveAgentEvent method: String, params: [String: Any]) {
+        switch method {
+        case "apiActivity":
+            agentPresence.acted(params["token"] as? String ?? "API", action: params["action"] as? String ?? "", at: Date())
+        case "apiAccessState":
+            agentPresence.personHasControl = params["personControl"] as? Bool ?? false
+            if let id = agentDeviceID { AgentsService.shared.accessChanged(id) }
+        default: return
+        }
+        updateAgentOverlay()
+    }
+
+    private func expireAgents() {
+        if agentPresence.expire(at: Date()) { updateAgentOverlay() }
+    }
+
+    private func updateAgentOverlay() {
+        var content = AgentOverlay.Content(presence: agentPresence)
+        if let id = agentDeviceID, let names = AgentsService.shared.newlyCovered[id] {
+            content.notice = AgentOverlay.Notice(device: AgentDevice(id: id, name: device.name, isConnected: true), connections: names)
+        }
+        agentOverlay.show(content)
+    }
+
+    private func dismissAgentNotice() {
+        if let id = agentDeviceID { AgentsService.shared.dismissNewlyCovered(id) }
+    }
+
+    /// Stops agents' input until it is given back (the JetKVM does that by
+    /// itself when this session ends).
+    func setPersonControl(_ held: Bool) {
+        guard !input.viewOnly else { return hud.show("This window only shows the picture. Take control in another window.", for: 4) }
+        Task {
+            do {
+                try await engine.call("setPersonControl", params: .object(["held": .bool(held)]))
+                agentPresence.personHasControl = held
+                updateAgentOverlay()
+            } catch {
+                hud.show("Couldn't \(held ? "take control from" : "give control back to") agents: \(error.localizedDescription)", for: 4)
+            }
+        }
     }
 
     /// When the network comes back (Wi-Fi switch, VPN up, wake from sleep),
@@ -1190,6 +1286,7 @@ final class DeviceWindowController: NSWindowController, NSWindowDelegate, Engine
         } else if snapshot.Phase != "connected" {
             if wasConnected { audio.streamEnded() }
             wasConnected = false
+            endAgentAccess()
         }
         // The ID loads in the background after connecting.
         if snapshot.Phase == "connected", let id = snapshot.DeviceID, !id.isEmpty, device.deviceID == nil {
@@ -1198,6 +1295,7 @@ final class DeviceWindowController: NSWindowController, NSWindowDelegate, Engine
             engine.pin(deviceID: id)
             onIdentityLearned?(self, before)
         }
+        startAgentAccess()
         // https: the device CA seen on first connect is pinned from now on.
         if snapshot.Phase == "connected", let cert = snapshot.CertSHA256, !cert.isEmpty, device.certificateSHA256 == nil {
             device.certificateSHA256 = cert

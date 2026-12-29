@@ -77,6 +77,8 @@ type Config struct {
 	// When set they replace the OpenH264 test pattern for that codec.
 	ReplayH264 string
 	ReplayH265 string
+	// DeviceID is the device's identity; default "emu-jetkvm-001".
+	DeviceID string
 	// DeviceVersion reported in device-metadata; default DefaultDeviceVersion.
 	DeviceVersion string
 	// SKU is the model /device/status and getLocalVersion report, as firmware
@@ -125,6 +127,12 @@ type Config struct {
 	// tone, the RTP timestamp running through silence), and
 	// getFirmwareFeatures lists opusAudio.
 	OpusAudio bool
+	// AgentAccess answers the API token methods and /api/mcp, as firmware
+	// 0.5.12 does; TokenProof adds fork firmware D24's /api/proof.
+	// OldMCPTools leaves out what fork firmware D23 added to the tools.
+	AgentAccess bool
+	TokenProof  bool
+	OldMCPTools bool
 	// BrowserAccess models fork firmware D16: getFirmwareFeatures lists
 	// browserAccess, getBrowserAccessState and setBrowserAccessState switch
 	// it, and while it is off every request from a web browser (Origin,
@@ -151,6 +159,9 @@ type Config struct {
 }
 
 type FaultConfig struct {
+	// DropMCPCalls breaks the connection of every tools/call after its
+	// request arrived, without an answer.
+	DropMCPCalls          bool
 	RPCDelay              time.Duration
 	DropRPCMethod         string
 	ApplyButDropRPCMethod string
@@ -263,6 +274,7 @@ type Server struct {
 	token        string
 	state        DeviceState
 	inputs       []InputRecord
+	api          apiState
 	media        *virtualmedia.State
 	storage      map[string]storedFile
 	uploads      map[string]*pendingUpload
@@ -349,6 +361,9 @@ func NewServer(cfg Config) (*Server, error) {
 		s.state.VideoState = cfg.Faults.InitialVideoState
 	}
 	s.state.AudioEnabled = cfg.AudioEnabled
+	if cfg.DeviceID != "" {
+		s.state.DeviceID = cfg.DeviceID
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/device/status", s.handleDeviceStatus)
@@ -365,6 +380,10 @@ func NewServer(cfg Config) (*Server, error) {
 	mux.HandleFunc("/webrtc/signaling/client", s.handleSignalingClient)
 	mux.HandleFunc("/healthz", s.handleHealth)
 	mux.HandleFunc("/approvals/v1/ws", s.handleApprovalsWS)
+	if cfg.AgentAccess {
+		mux.HandleFunc("/api/mcp", s.handleAPIMCP)
+		mux.HandleFunc("/api/proof", s.handleAPIProof)
+	}
 	if cfg.Approvals {
 		if err := s.startApprovals(); err != nil {
 			return nil, err

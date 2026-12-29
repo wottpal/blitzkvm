@@ -3,7 +3,7 @@ import Foundation
 /// Clipboard sync with a remote Mac over the BlitzKVM firmware's USB link
 /// (pkg/hostlink): set up once from JetKVM Setup, which installs this Mac's
 /// key on the remote Mac, then on or off per device.
-public struct ClipboardSync: Codable, Equatable {
+public struct ClipboardSync: Codable, Equatable, Sendable {
     /// The remote Mac's account the key was installed for.
     public var user: String
     /// The remote Mac's name, for display.

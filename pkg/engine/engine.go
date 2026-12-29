@@ -378,6 +378,11 @@ func (e *Engine) onSerialText(text string) {
 	_ = e.w.WriteJSON(engineipc.TypeEvent, engineipc.Event{Type: "serial", Text: text})
 }
 
+// onAgentEvent runs on the session goroutine, like onSerialText.
+func (e *Engine) onAgentEvent(method string, params any) {
+	_ = e.w.WriteJSON(engineipc.TypeEvent, engineipc.Event{Type: "agent", Agent: &engineipc.AgentEvent{Method: method, Params: params}})
+}
+
 func (e *Engine) startSession(baseURL string, cmd engineipc.Command) {
 	e.stopSession()
 	ctrl := session.New(session.Config{
@@ -392,6 +397,7 @@ func (e *Engine) startSession(baseURL string, cmd engineipc.Command) {
 		ClientRefresh:     cmd.ClientRefresh,
 		OnAccessUnit:      e.onAccessUnit,
 		OnSerialText:      e.onSerialText,
+		OnAgentEvent:      e.onAgentEvent,
 		OnAudioPacket:     e.onAudioPacket,
 		Audio:             cmd.Audio,
 		EnableDeviceAudio: cmd.EnableDeviceAudio,

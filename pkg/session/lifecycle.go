@@ -419,6 +419,10 @@ func (c *Controller) watch(ctx context.Context, cl *client.Client, forAudio <-ch
 				}
 			case "videoInputState":
 				c.applyVideoInputState(evt.Params)
+			case "apiActivity", "apiAccessState":
+				if c.cfg.OnAgentEvent != nil {
+					c.cfg.OnAgentEvent(evt.Method, evt.Params)
+				}
 			case "keyboardLedState":
 				mask := ledMaskFromJSON(evt.Params)
 				c.setState(func(s *Snapshot) { s.KeyboardLEDs = mask })

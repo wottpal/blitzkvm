@@ -340,7 +340,7 @@ public enum InstallGuard {
 
 /// How far JetKVM Setup is, as of its last check: kept with the device, so
 /// the Devices window shows it without connecting. nil: not checked.
-public struct SetupSummary: Codable, Equatable {
+public struct SetupSummary: Codable, Equatable, Sendable {
     /// The BlitzKVM build this app ships runs.
     public var firmwareUpToDate: Bool?
     /// The JetKVM is on a tailnet.

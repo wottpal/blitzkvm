@@ -1,13 +1,38 @@
 import Foundation
+import JetKVMCore
 import Security
 
-/// Device passwords in the login keychain (generic password items, service
-/// xyz.scio.blitzkvm, account = the JetKVM device ID). The file-based
-/// keychain needs no provisioning profile, unlike the data-protection one.
+/// The app's secrets in the login keychain (generic password items): device
+/// passwords (service xyz.scio.blitzkvm, account = the JetKVM device ID) and
+/// the API tokens of agent connections (xyz.scio.blitzkvm.agents, account =
+/// AgentGrant.account). The file-based keychain needs no provisioning
+/// profile, unlike the data-protection one.
 enum Keychain {
     static let service = "xyz.scio.blitzkvm"
+    /// Apart for a test's own folder (AppFolder), so tests never touch the
+    /// user's tokens.
+    static var agentService: String { service + (AppFolder.isOverridden ? ".agents-test" : ".agents") }
 
-    static func password(account: String) -> String? {
+    static func password(account: String) -> String? { read(service, account) }
+    @discardableResult
+    static func setPassword(_ password: String, account: String) -> Bool { store(password, service, account, label: "BlitzKVM (\(account))") }
+    static func deletePassword(account: String) { delete(service, account) }
+
+    static func agentSecret(account: String) -> String? { read(agentService, account) }
+    static func setAgentSecret(_ secret: String, account: String) -> Bool { store(secret, agentService, account, label: "BlitzKVM agent access") }
+    /// Whether it is gone.
+    static func deleteAgentSecret(account: String) -> Bool { delete(agentService, account) }
+
+    /// The accounts with a secret (not the secrets: this never asks).
+    static func agentAccounts() -> [String] {
+        let query: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: agentService,
+                                      kSecReturnAttributes: true, kSecMatchLimit: kSecMatchLimitAll]
+        var items: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &items) == errSecSuccess else { return [] }
+        return (items as? [[CFString: Any]] ?? []).compactMap { $0[kSecAttrAccount] as? String }
+    }
+
+    private static func read(_ service: String, _ account: String) -> String? {
         let query: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: service,
@@ -20,31 +45,32 @@ enum Keychain {
         return String(data: data, encoding: .utf8)
     }
 
-    @discardableResult
-    static func setPassword(_ password: String, account: String) -> Bool {
+    private static func store(_ secret: String, _ service: String, _ account: String, label: String) -> Bool {
         let base: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: service,
             kSecAttrAccount: account,
         ]
-        let data = Data(password.utf8)
+        let data = Data(secret.utf8)
         let update: [CFString: Any] = [kSecValueData: data]
         let status = SecItemUpdate(base as CFDictionary, update as CFDictionary)
         if status == errSecSuccess { return true }
         guard status == errSecItemNotFound else { return false }
         var add = base
         add[kSecValueData] = data
-        add[kSecAttrLabel] = "BlitzKVM (\(account))"
+        add[kSecAttrLabel] = label
         add[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlock
         return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
     }
 
-    static func deletePassword(account: String) {
+    @discardableResult
+    private static func delete(_ service: String, _ account: String) -> Bool {
         let query: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: service,
             kSecAttrAccount: account,
         ]
-        SecItemDelete(query as CFDictionary)
+        let status = SecItemDelete(query as CFDictionary)
+        return status == errSecSuccess || status == errSecItemNotFound
     }
 }

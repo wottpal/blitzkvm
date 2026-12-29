@@ -176,7 +176,8 @@ type Command struct {
 // "uploadProgress" carries Upload; "log" carries a diagnostic line;
 // "clipboard" carries the remote Mac's new clipboard in Clip;
 // "clipboardState" the sync's state in Text (connecting, active, error,
-// off) with the reason in Message; "clipboardSetup" a setup step in Message.
+// off) with the reason in Message; "clipboardSetup" a setup step in Message;
+// "agent" carries the device's apiActivity or apiAccessState event in Agent.
 type Event struct {
 	Type     string          `json:"type"`
 	Snapshot json.RawMessage `json:"snapshot,omitempty"`
@@ -185,6 +186,14 @@ type Event struct {
 	Text     string          `json:"text,omitempty"`
 	Upload   *UploadProgress `json:"upload,omitempty"`
 	Clip     json.RawMessage `json:"clip,omitempty"`
+	Agent    *AgentEvent     `json:"agent,omitempty"`
+}
+
+// AgentEvent is what the device tells its session about AI agents and API
+// tokens: the event's name and parameters as they came.
+type AgentEvent struct {
+	Method string `json:"method"`
+	Params any    `json:"params"`
 }
 
 // UploadProgress reports an upload command's progress; ID is the command's.

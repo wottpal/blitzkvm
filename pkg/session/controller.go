@@ -59,6 +59,10 @@ type Config struct {
 	// serial-console extension is active), in addition to the snapshot's
 	// scrollback. It must not block.
 	OnSerialText func(string)
+	// OnAgentEvent receives apiActivity (an AI agent or another API token
+	// acted) and apiAccessState (agent access or a person's control changed)
+	// with their parameters. It must not block.
+	OnAgentEvent func(method string, params any)
 	// ICELoopbackOnly restricts ICE to loopback (tests against a local
 	// emulator).
 	ICELoopbackOnly bool
