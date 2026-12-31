@@ -19,6 +19,7 @@ struct AddComputerView: View {
 
     enum Step: Hashable {
         case scan
+        case scanned(DeviceInvite)
         case details(name: String, address: String, deviceID: String?)
     }
 
@@ -26,7 +27,7 @@ struct AddComputerView: View {
         NavigationStack(path: $path) {
             Group {
                 if let invite = request.invite {
-                    DetailsForm(draft: invite.device, addresses: invite.addresses, save: save)
+                    DetailsForm(draft: invite.device, addresses: invite.addresses) { save($0, password: $1, trusted: false) }
                 } else if explained {
                     ways
                 } else {
@@ -38,9 +39,13 @@ struct AddComputerView: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
             .navigationDestination(for: Step.self) { step in
                 switch step {
-                case .scan: ScanView { path = []; save($0.device, password: "") }
+                case .scan: ScanView { path = [.scanned($0)] }
+                case .scanned(let invite):
+                    DetailsForm(draft: invite.device, addresses: invite.addresses,
+                                known: model.computers.existing(deviceID: invite.deviceID, addresses: invite.addresses)?.name) { save($0, password: $1) }
+                        .navigationTitle(invite.name)
                 case .details(let name, let address, let id):
-                    DetailsForm(draft: Device(name: name, addresses: address.isEmpty ? [] : [address], deviceID: id), addresses: address.isEmpty ? [] : [address], save: save)
+                    DetailsForm(draft: Device(name: name, addresses: address.isEmpty ? [] : [address], deviceID: id), addresses: address.isEmpty ? [] : [address]) { save($0, password: $1) }
                         .navigationTitle(name.isEmpty ? "Enter Address" : name)
                 }
             }
@@ -113,16 +118,8 @@ struct AddComputerView: View {
         .onAppear { nearby.start() }
     }
 
-    /// A JetKVM that's saved already gets the new addresses instead of a
-    /// twin.
-    private func save(_ new: Device, password: String) {
-        var device = new
-        if var known = model.computers.existing(deviceID: new.deviceID, addresses: new.addresses) {
-            known.addresses = new.addresses + known.addresses.filter { a in !new.addresses.contains { $0.lowercased() == a.lowercased() } }
-            known.certificateSHA256 = known.certificateSHA256 ?? new.certificateSHA256
-            device = known
-        }
-        model.computers.save(device)
+    private func save(_ new: Device, password: String, trusted: Bool = true) {
+        let device = model.computers.add(new, trusted: trusted)
         if !password.isEmpty { Keychain.setPassword(password, account: device.credentialAccount) }
         dismiss()
         // Once the sheet is gone.
@@ -132,6 +129,8 @@ struct AddComputerView: View {
     private struct DetailsForm: View {
         @State var draft: Device
         let addresses: [String]
+        /// The saved computer these addresses are added to.
+        var known: String?
         let save: (Device, String) -> Void
         @State private var address = ""
         @State private var password = ""
@@ -153,8 +152,12 @@ struct AddComputerView: View {
                         Text("As in your browser: an IP address, a .local name or a Tailscale name. Put https:// in front if it uses that. You can add more later.")
                     }
                 } else {
-                    Section(addresses.count == 1 ? "Address" : "Addresses") {
+                    Section {
                         ForEach(addresses, id: \.self) { Text($0).foregroundStyle(.secondary) }
+                    } header: {
+                        Text(addresses.count == 1 ? "Address" : "Addresses")
+                    } footer: {
+                        if let known { Text("These are added to \(known), which is saved already. Its stored password is used with them too.") }
                     }
                 }
                 Section("Computer") {

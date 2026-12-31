@@ -221,7 +221,7 @@ final class RemoteSession: Identifiable {
     }
 
     private func learnIdentity(_ s: SessionSnapshot) {
-        if let id = s.DeviceID, !id.isEmpty, device.deviceID == nil {
+        if let id = s.DeviceID, !id.isEmpty, device.deviceID == nil, computers.mayAdopt(deviceID: id, for: device.id) {
             let before = device.credentialAccount
             device.deviceID = id
             engine.pin(deviceID: id)

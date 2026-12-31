@@ -60,6 +60,8 @@ struct DevicesView: View {
     @ObservedObject var model: DevicesModel
     @State private var selection: Device.ID?
     @State private var editing: DeviceEdit?
+    /// The device whose code for the iPhone app shows.
+    @State private var sharing: Device?
     /// The device last asked about; kept while the dialog animates out.
     @State private var removal: Device?
     @State private var isConfirmingRemoval = false
@@ -77,7 +79,7 @@ struct DevicesView: View {
                 EmptyLibrary(add: add)
             } else {
                 DeviceGallery(devices: model.devices, selection: $selection, status: status(of:),
-                              connect: model.onConnect, edit: edit, setUp: model.onSetUp, remove: confirmRemoval)
+                              connect: model.onConnect, edit: edit, share: { sharing = $0 }, setUp: model.onSetUp, remove: confirmRemoval)
             }
         }
         .frame(minWidth: 460, minHeight: 340)
@@ -101,6 +103,7 @@ struct DevicesView: View {
                 editing = nil
             }
         }
+        .sheet(item: $sharing) { AddToPhoneSheet(device: $0) }
         .confirmationDialog("Remove “\(removal?.name ?? "")”?", isPresented: $isConfirmingRemoval, presenting: removal) { device in
             Button("Remove", role: .destructive) { model.delete(device) }
         } message: { _ in
@@ -309,6 +312,7 @@ private struct DeviceGallery: View {
     let status: (Device) -> DeviceState
     let connect: (Device) -> Void
     let edit: (Device) -> Void
+    let share: (Device) -> Void
     let setUp: (Device) -> Void
     let remove: (Device) -> Void
     @FocusState private var isFocused: Bool
@@ -365,11 +369,13 @@ private struct DeviceGallery: View {
         .contextMenu {
             Button(status.connectTitle) { connect(device) }
             Button("Edit…") { edit(device) }
+            Button("Add to iPhone…") { share(device) }
             Button("Set Up JetKVM…") { setUp(device) }
             Divider()
             Button("Remove…", role: .destructive) { remove(device) }
         }
         .accessibilityAction(named: "Edit") { edit(device) }
+        .accessibilityAction(named: "Add to iPhone") { share(device) }
         .accessibilityAction(named: "Set Up JetKVM") { setUp(device) }
         .accessibilityAction(named: "Remove") { remove(device) }
     }
@@ -934,5 +940,25 @@ extension ScalingMode {
         case .integer: return "Whole Multiple"
         default: return menuTitle
         }
+    }
+}
+
+/// A device's code for the iPhone app: how to reach and recognize it.
+private struct AddToPhoneSheet: View {
+    let device: Device
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Text("Add \(device.name) to Your iPhone").font(.title3.weight(.semibold))
+            QRImage(text: DeviceInvite(device).link, label: "Code for the iPhone app")
+            Text("Scan it in BlitzKVM on the iPhone: Computers › + › Scan Code. It holds the name and addresses, not the JetKVM's password, which the iPhone asks for.")
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+        }
+        .padding(24)
+        .frame(width: 360)
     }
 }

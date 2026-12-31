@@ -3,7 +3,7 @@ import Foundation
 /// A saved device as a link, for the iPhone app: the Mac shows it as a QR
 /// code, so nobody has to type addresses. It holds how to reach the JetKVM
 /// and how to recognize it, never its password.
-public struct DeviceInvite: Codable, Equatable, Sendable {
+public struct DeviceInvite: Codable, Hashable, Sendable {
     public static let scheme = "blitzkvm-device"
     /// A code that holds more isn't one of these.
     static let maxLength = 4096

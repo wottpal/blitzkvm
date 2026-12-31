@@ -56,6 +56,26 @@ final class Computers {
         }
     }
 
+    /// Adds a computer, or updates the one that's saved already. Not for one
+    /// from a link (`trusted` false): that always becomes an entry of its
+    /// own, so a stranger's address never gets a saved computer's password.
+    func add(_ new: Device, trusted: Bool) -> Device {
+        guard trusted, var known = existing(deviceID: new.deviceID, addresses: new.addresses) else {
+            save(new)
+            return new
+        }
+        known.addresses = new.addresses + known.addresses.filter { a in !new.addresses.contains { $0.lowercased() == a.lowercased() } }
+        known.certificateSHA256 = known.certificateSHA256 ?? new.certificateSHA256
+        save(known)
+        return known
+    }
+
+    /// Whether an entry may take the ID its JetKVM gave: the ID leads to the
+    /// stored password, and whoever answers at an address can claim one.
+    func mayAdopt(deviceID: String, for id: String) -> Bool {
+        !devices.contains { $0.id != id && $0.deviceID == deviceID }
+    }
+
     func save(_ device: Device) {
         store.upsert(device)
         write()

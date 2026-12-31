@@ -126,8 +126,12 @@ final class AppModel {
     // MARK: Routing
 
     func open(url: URL) {
-        if let invite = DeviceInvite(url.absoluteString) {
-            // A link can come from anywhere: it's shown, and added by hand.
+        if var invite = DeviceInvite(url.absoluteString) {
+            // A link can come from anyone. It's shown and added by hand, and
+            // it can't say that its addresses are a JetKVM saved here, whose
+            // stored password would then go to them.
+            invite.deviceID = nil
+            invite.certificateSHA256 = nil
             screen = .computers
             if remote == nil { adding = AddRequest(invite: invite) }
             return

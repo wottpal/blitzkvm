@@ -86,6 +86,7 @@
 		D06947C5A96377E1BA4A2A08 /* AddressRoaming.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41ED57299DAB0E8D4F363072 /* AddressRoaming.swift */; };
 		D32F580B5CBE65CB1920469B /* SimulatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6712950ACBDF335688AB0C26 /* SimulatorTests.swift */; };
 		D3A0895A3FCDB20B1C21D146 /* RemoteDisplay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 833309C224FA1239C810C403 /* RemoteDisplay.swift */; };
+		D9EAAAA6351990B64BADEA6A /* RemoteControlTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26636513754BF0F74844D740 /* RemoteControlTests.swift */; };
 		DC40EC0DB8CB574EA84E9B5D /* ApproverSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = E038B5F8C5E2C50F2A672DCA /* ApproverSession.swift */; };
 		DD972CF8779D0040642B35AF /* JetKVMSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CA4029C6E39C9BBFE8488E5 /* JetKVMSetup.swift */; };
 		E90F559D1CE368F9CDDC0E11 /* StillRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA2361B7C634E82372859D28 /* StillRefresh.swift */; };
@@ -168,6 +169,7 @@
 		237E8C4B1431A24532E2DB80 /* ApprovalKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ApprovalKit; path = ../apple/ApprovalKit; sourceTree = SOURCE_ROOT; };
 		2420295EAD1024A582CF4F63 /* Format.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Format.swift; sourceTree = "<group>"; };
 		24A19759BA7383DE71C5BC09 /* PasswordSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasswordSheet.swift; sourceTree = "<group>"; };
+		26636513754BF0F74844D740 /* RemoteControlTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteControlTests.swift; sourceTree = "<group>"; };
 		300656185CAB4C653277FCB8 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		30949C1E7A814EE923263C82 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		30AF7865FBACDB7F1C90E5F5 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
@@ -289,6 +291,7 @@
 				E57F4AF742497618F7C566A4 /* Fixture.swift */,
 				A7C023910E1AFC5688C9128D /* NotificationTextTests.swift */,
 				A9D418EEB964936BA5DC5804 /* PairingCodeTests.swift */,
+				26636513754BF0F74844D740 /* RemoteControlTests.swift */,
 				A4D8A38BA616F4EE62C41B5D /* SessionTests.swift */,
 				6712950ACBDF335688AB0C26 /* SimulatorTests.swift */,
 			);
@@ -694,6 +697,7 @@
 				C5DF814A9B2590F7AB3CE03F /* Fixture.swift in Sources */,
 				B26D49500F7678436265F29E /* NotificationTextTests.swift in Sources */,
 				7EB35B04B9494A55065EDDC7 /* PairingCodeTests.swift in Sources */,
+				D9EAAAA6351990B64BADEA6A /* RemoteControlTests.swift in Sources */,
 				8D4F063F0A01B17D27EE308F /* SessionTests.swift in Sources */,
 				D32F580B5CBE65CB1920469B /* SimulatorTests.swift in Sources */,
 			);
@@ -810,7 +814,7 @@
 		};
 		EF89E67E8A45B89899ABCED9 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			productRef = "TEMP_AF773ED2-662F-4218-ADF7-1D858FC65F5C" /* ApprovalKit */;
+			productRef = "TEMP_0834ED83-6083-4244-925E-BC1F90EE4E9F" /* ApprovalKit */;
 		};
 /* End PBXTargetDependency section */
 
@@ -1176,7 +1180,7 @@
 			isa = XCSwiftPackageProductDependency;
 			productName = ApprovalKit;
 		};
-		"TEMP_AF773ED2-662F-4218-ADF7-1D858FC65F5C" /* ApprovalKit */ = {
+		"TEMP_0834ED83-6083-4244-925E-BC1F90EE4E9F" /* ApprovalKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = ApprovalKit;
 		};

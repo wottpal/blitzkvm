@@ -563,8 +563,9 @@ private struct EnrollmentRow: View {
 
 /// A QR code, one module per pixel scaled up without smoothing; drawn once
 /// per text (the countdown around it redraws every second).
-private struct QRImage: View {
+struct QRImage: View {
     let text: String
+    var label = "Pairing code"
     @State private var image: CGImage?
 
     var body: some View {
@@ -580,7 +581,7 @@ private struct QRImage: View {
         .frame(width: 240, height: 240)
         .padding(10)
         .background(.white, in: RoundedRectangle(cornerRadius: 8))
-        .accessibilityLabel("Pairing code")
+        .accessibilityLabel(label)
         .task(id: text) { image = QRCode.image(text) }
     }
 }
