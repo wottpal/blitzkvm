@@ -401,8 +401,20 @@ public final class ScreenDriver {
             try stillThere()
             guard ev.fresh, inFront(ev) else { throw Failure("1Password didn't come to the front; nothing was typed") }
         }
-        try click("the title", OnePassword.titleSpot)
-        guard try steady({ inFront($0) && $0.console.secureInputPID == nil }) else {
+        func released() throws -> Bool {
+            try click("the title", OnePassword.titleSpot)
+            return try steady { inFront($0) && $0.console.secureInputPID == nil }
+        }
+        var free = try released()
+        if !free, ev.fresh, holdsKeyboard(ev), inFront(ev) {
+            // 1Password without a main window opens one as it comes to the
+            // front, and its lock screen's field may take the keyboard just
+            // after the click (measured). Once more, now that it is open; a
+            // field that keeps it then is another one.
+            io.log("1Password took the keyboard again (its main window opened?): the title once more")
+            free = try released()
+        }
+        guard free else {
             guard ev.fresh else { throw Failure("the agent didn't answer in time; nothing was typed") }
             throw holdsKeyboard(ev) ? Failure("1Password kept the keyboard in another field; nothing was typed", again: false)
                 : Failure("another app kept the keyboard; nothing was typed")

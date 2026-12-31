@@ -27,6 +27,7 @@ final class RealPromptTests: XCTestCase {
         Real(name: "395 pt (failed)", window: (552, 218, 395), display: small, source: .ssh, locked: false),
     ]
     static let locked = [
+        Real(name: "the CLI, 393 pt (failed)", window: (552, 222, 393), display: small, source: .cli, locked: true),
         Real(name: "the CLI, account box and password field (failed)", window: (552, 218, 402), display: small, source: .cli, locked: true),
         Real(name: "426 pt (failed)", window: (552, 218, 426), display: small, source: .ssh, locked: true),
         Real(name: "the SSH agent (failed)", window: (552, 218, 446), display: small, source: .ssh, locked: true),
@@ -94,6 +95,25 @@ final class RealPromptTests: XCTestCase {
                         XCTAssertEqual(sim.violations(prompts: [81]), [], context)
                     }
                 }
+            }
+        }
+    }
+
+    /// 1Password had no main window open and opens one as it comes to the
+    /// front: the new window's field takes the keyboard before, during or
+    /// after the title's click. One more click there takes it back.
+    func testAMainWindowThatOpensOnTheWay() {
+        for real in Self.locked {
+            for delay in [0.02, 0.1, 0.2, 0.25, 0.3] {
+                let (sim, p) = show(real)
+                sim.mainWindowOpensAfter = delay
+                let context = "\(real.name), after \(delay) s"
+                let report = drive(sim, p, secret: true)
+                XCTAssertEqual(report.note, "unlocked 1Password and authorized", "\(context)\n\(sim.logs.joined(separator: "\n"))")
+                XCTAssertTrue(p.hits == [.title, .field] || p.hits == [.title, .title, .field], "\(context): \(p.hits)")
+                XCTAssertTrue(sim.keys.allSatisfy { $0.holder == 7000 && $0.front == 7000 }, context)
+                XCTAssertEqual(sim.violations(prompts: [81]), [], context)
+                XCTAssertEqual(sim.activated.last, Self.settings, "\(context): the front goes back")
             }
         }
     }

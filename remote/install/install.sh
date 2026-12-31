@@ -177,10 +177,24 @@ if [ "$uid" -ne 0 ]; then
 	# maintain job) may not reach its gui domain directly ("Could not find
 	# service" afterwards): in the user's context it does. Without the agent
 	# no 1Password prompt or password dialog is seen.
+	# The old one takes a moment to go here too: wait, then try a few times.
 	launchctl bootout "gui/$uid/$AGENT_LABEL" 2>/dev/null || launchctl asuser "$uid" launchctl bootout "gui/$uid/$AGENT_LABEL" 2>/dev/null || true
-	launchctl bootstrap "gui/$uid" "$AGENT_PLIST" 2>/dev/null ||
-		launchctl asuser "$uid" launchctl bootstrap "gui/$uid" "$AGENT_PLIST" ||
-		echo "install: the agent starts at the next login" >&2
+	n=0
+	while { launchctl print "gui/$uid/$AGENT_LABEL" || launchctl asuser "$uid" launchctl print "gui/$uid/$AGENT_LABEL"; } >/dev/null 2>&1 &&
+		[ "$n" -lt 20 ]; do
+		sleep 0.5
+		n=$((n + 1))
+	done
+	n=0
+	until launchctl bootstrap "gui/$uid" "$AGENT_PLIST" 2>/dev/null ||
+		err=$(launchctl asuser "$uid" launchctl bootstrap "gui/$uid" "$AGENT_PLIST" 2>&1); do
+		n=$((n + 1))
+		if [ "$n" -ge 5 ]; then
+			echo "install: the agent starts at the next login: $err" >&2
+			break
+		fi
+		sleep 1
+	done
 fi
 
 rm -f "$STATE/maintenance"
