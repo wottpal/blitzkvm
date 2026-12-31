@@ -112,6 +112,8 @@ final class CenterDropTests: XCTestCase {
         XCTAssertEqual(center.history.first?.note, ApprovalCenter.noOutcome)
         XCTAssertEqual(center.history.first?.awaitsBroker(at: Date(timeIntervalSince1970: TimeInterval(expires + 180))), false,
                        "nothing is fetched for ever")
+        center.receive(box: try status(id, "approved", to: k), from: brokerKey.id)
+        XCTAssertTrue(center.requests.isEmpty, "a repeated box doesn't open it again")
         center.receive(box: try status(id, "done", note: "unlocked", to: k), from: brokerKey.id)
         XCTAssertEqual(center.history.first?.state, "done")
         XCTAssertEqual(center.history.first?.note, "unlocked")

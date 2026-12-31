@@ -296,6 +296,7 @@ public final class ApprovalCenter: ObservableObject {
     /// when the remote computer didn't take the decision after all.
     private func correct(id: String, state: String, by: String?, note: String?, brokerID: String?) {
         guard let h = history.firstIndex(where: { $0.id == id && (brokerID == nil || $0.brokerID == brokerID) }),
+              !(state == "approved" && history[h].state == "approved"), // a repeated box doesn't open it again
               history[h].presumed || (state == "failed" && ["approved", "done"].contains(history[h].state)) else { return }
         var r = history[h]
         let news = r.state != state

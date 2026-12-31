@@ -66,7 +66,7 @@ final class ApproverSession {
         center.transport = transport
         center.onStatus = { r in Notifications.removeDelivered(requestID: r.id) }
         badge = center.$requests
-            .map { $0.filter { $0.state == "pending" }.count }
+            .map { $0.filter(\.needsAnswer).count }
             .removeDuplicates()
             .sink { Notifications.setBadge($0) }
     }

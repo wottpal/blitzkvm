@@ -131,7 +131,7 @@ struct RequestRow: View {
                 }
             }
             Spacer(minLength: 8)
-            if request.isPending {
+            if request.needsAnswer {
                 VStack(alignment: .trailing, spacing: 2) {
                     Text(request.verified.code)
                         .font(.title2.weight(.semibold))

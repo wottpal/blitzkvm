@@ -410,7 +410,11 @@ public final class ScreenDriver {
             // 1Password without a main window opens one as it comes to the
             // front, and its lock screen's field may take the keyboard just
             // after the click (measured). Once more, now that it is open; a
-            // field that keeps it then is another one.
+            // field that keeps it then is another one. But someone may have
+            // begun to type into it meanwhile: not between their keys.
+            guard ev.facts?.typedLately == false else {
+                throw Failure("someone is typing on the computer; nothing was typed")
+            }
             io.log("1Password took the keyboard again (its main window opened?): the title once more")
             free = try released()
         }

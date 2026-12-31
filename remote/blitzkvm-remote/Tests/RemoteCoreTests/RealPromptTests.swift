@@ -104,18 +104,30 @@ final class RealPromptTests: XCTestCase {
     /// after the title's click. One more click there takes it back.
     func testAMainWindowThatOpensOnTheWay() {
         for real in Self.locked {
-            for delay in [0.02, 0.1, 0.2, 0.25, 0.3] {
+            for delay in [0.02, 0.1, 0.2, 0.3, 0.4, 0.5] {
                 let (sim, p) = show(real)
                 sim.mainWindowOpensAfter = delay
                 let context = "\(real.name), after \(delay) s"
                 let report = drive(sim, p, secret: true)
                 XCTAssertEqual(report.note, "unlocked 1Password and authorized", "\(context)\n\(sim.logs.joined(separator: "\n"))")
-                XCTAssertTrue(p.hits == [.title, .field] || p.hits == [.title, .title, .field], "\(context): \(p.hits)")
+                XCTAssertEqual(p.hits, delay < 0.3 ? [.title, .field] : [.title, .title, .field], context)
                 XCTAssertTrue(sim.keys.allSatisfy { $0.holder == 7000 && $0.front == 7000 }, context)
                 XCTAssertEqual(sim.violations(prompts: [81]), [], context)
                 XCTAssertEqual(sim.activated.last, Self.settings, "\(context): the front goes back")
             }
         }
+    }
+
+    /// Someone types into that new window's field before the second click:
+    /// it isn't taken from them.
+    func testSomeoneTypingIntoTheNewMainWindowIsLeftAlone() {
+        let (sim, p) = show(Self.locked[0])
+        sim.mainWindowOpensAfter = 0.4
+        sim.userTypes(from: 0.8, to: 3)
+        let report = drive(sim, p, secret: true)
+        XCTAssertEqual(report.note, "someone is typing on the computer; nothing was typed")
+        XCTAssertTrue(report.again && sim.keys.isEmpty)
+        XCTAssertEqual(p.hits, [.title])
     }
 
     /// The app in front is named as secure input's holder, and 1Password
@@ -205,6 +217,7 @@ final class RealPromptTests: XCTestCase {
         }
         for h in [325.0, 346, 390, 395, 411, 432] { XCTAssertFalse(locked(h, held: false, lately: false), "\(h)") }
         for h in [325.0, 346, 390, 395] { XCTAssertFalse(locked(h, held: true, lately: false), "\(h): another app's field") }
+        XCTAssertTrue(locked(393, held: true, lately: false), "1Password's own lock screen had the keyboard before")
         for h in [360.0, 390, 402, 446, 467] { XCTAssertTrue(locked(h, held: true, lately: true), "\(h)") }
         for h in [402.0, 426, 446] { XCTAssertTrue(locked(h, held: false, lately: false), "\(h): the keyboard moved on") }
     }

@@ -130,9 +130,9 @@ public enum OnePassword {
     /// and two, and one more seen in the logs.
     public static let unlockedHeights = [325.0, 346, 370, 390, 395]
     /// The same prompts while 1Password is locked, with its password field:
-    /// 56 pt higher (381 is derived). The two lists interleave, so a height
+    /// 56 pt higher (381 is derived), and one more seen (393). The two lists interleave, so a height
     /// alone says little about a prompt that isn't in them.
-    public static let lockedHeights = [381.0, 402, 426, 446]
+    public static let lockedHeights = [381.0, 393, 402, 426, 446]
     /// The password field's share of the locked prompt's height.
     public static let passwordRow = 56.0
     /// The default button ("Authorize") from the window's bottom right. The

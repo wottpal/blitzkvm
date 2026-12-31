@@ -109,6 +109,8 @@ struct RequestOutcome {
 
 extension OpenRequest {
     var isPending: Bool { state == "pending" }
+    /// Nobody answered it yet, as far as this iPhone knows, itself included.
+    var needsAnswer: Bool { isPending && answered == nil }
 }
 
 /// Where the unlock this iPhone asked for stands, under the computers.
@@ -132,7 +134,7 @@ enum UnlockNote {
         case "failed": return "\(target) didn't unlock" + (note.map { ": \($0)" } ?? ".")
         case "unconfirmed": return note ?? "The JetKVM didn't confirm your answer."
         case "expired": return "The request to unlock \(target) expired."
-        default: return "The request to unlock \(target) was withdrawn."
+        default: return "The request to unlock \(target) was withdrawn" + (note.map { ": \($0)" } ?? ".")
         }
     }
 }
