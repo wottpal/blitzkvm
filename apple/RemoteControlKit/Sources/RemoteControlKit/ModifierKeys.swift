@@ -82,6 +82,17 @@ public struct ModifierKeys: Sendable {
         }
     }
 
+    /// The touch was taken away (the keys folded or rotated from under it):
+    /// no tap, so nothing stays on.
+    public mutating func cancel(_ key: Key) -> [Change] {
+        guard touched.removeValue(forKey: key) != nil else { return [] }
+        before[key] = nil
+        lastTap[key] = nil
+        used.remove(key)
+        states[key] = .off
+        return [Change(key.usage, false)]
+    }
+
     /// Another key or a click went out: what was meant for one is over.
     public mutating func consume() -> [Change] {
         var out: [Change] = []

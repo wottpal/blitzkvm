@@ -103,7 +103,7 @@ struct MoreMenu<Label: View>: View {
                         Button("More Space") { session.fitDisplay(.more) }
                     }
                     if session.isFitted {
-                        Button("Original Size", systemImage: "arrow.uturn.backward") { Task { await session.restoreDisplay() } }
+                        Button("Original Size", systemImage: "arrow.uturn.backward") { session.restoreDisplay() }
                     }
                 }
                 Picker(selection: Binding(get: { session.keyboard.table.layout }, set: { session.setLayout($0) })) {

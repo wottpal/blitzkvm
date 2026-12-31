@@ -318,7 +318,8 @@ public struct TouchInterpreter: Sendable {
             measure()
             return [.scroll(by: nowMiddle - start, from: mode == .direct ? origin : nil)]
         }
-        // Three fingers: a swipe, once.
+        // Three fingers: a swipe, once, while all are down.
+        guard fingers.count >= 3 else { return [] }
         let d = currentMiddle - startMiddle
         if hypot(d.width, d.height) >= tuning.tapSlop { moved = true }
         guard hypot(d.width, d.height) >= tuning.swipe else { return [] }

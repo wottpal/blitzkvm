@@ -23,8 +23,15 @@ final class RemotePointer {
     var onChange: () -> Void = {}
     /// Whether anything may be sent.
     var isLive = false {
-        didSet { if !isLive && oldValue { dropEverything() } }
+        didSet {
+            guard isLive != oldValue else { return }
+            epoch += 1
+            if !isLive { dropEverything() }
+        }
     }
+    /// Counts what ends every touch: a session that began or ended, another
+    /// kind of pointer. Fingers that were down before must come down again.
+    private(set) var epoch = 0
 
     private(set) var viewport = Viewport()
     /// Fingers, a glide or an animation move the picture.
@@ -41,7 +48,10 @@ final class RemotePointer {
     var naturalScrolling = true
     /// Sends movements instead of positions, for a BIOS or a game that
     /// ignores absolute pointers.
-    var relative = false
+    var relative = false {
+        willSet { if newValue != relative { releaseAll() } } // through the mouse it was pressed with
+        didSet { if relative != oldValue { epoch += 1 } }
+    }
     /// How long the picture lags behind, for the ring.
     var latency: CFTimeInterval = 0.08
 
@@ -57,7 +67,9 @@ final class RemotePointer {
     private lazy var link = FrameLink { [weak self] dt in self?.step(dt) ?? false }
     private let haptics = Haptics()
 
-    var remotePoint: CGPoint { CGPoint(x: position.x * viewport.content.width, y: position.y * viewport.content.height) }
+    var remotePoint: CGPoint {
+        CGPoint(x: position.x * max(viewport.content.width - 1, 0), y: position.y * max(viewport.content.height - 1, 0))
+    }
     var pointerInView: CGPoint { viewport.view(remotePoint) }
 
     /// Where the picture is drawn now, animations included.
@@ -88,8 +100,7 @@ final class RemotePointer {
             v.setFrame(frame, keeping: remotePoint)
             if begins, v.fillScale > v.fitScale * 1.2 {
                 filledForTyping = true
-                v.setScale(v.fillScale, at: v.view(remotePoint))
-                v.reveal(remotePoint, margin: min(frame.width, frame.height) * 0.45)
+                v.focus(on: remotePoint, scale: v.fillScale)
             } else if ends {
                 v.showAll()
             }
@@ -101,8 +112,7 @@ final class RemotePointer {
         filledForTyping = false
         animate(true) { v in
             if v.isFit {
-                v.setScale(readableScale, at: v.view(remotePoint))
-                v.reveal(remotePoint, margin: min(v.frame.width, v.frame.height) * 0.3)
+                v.focus(on: remotePoint, scale: readableScale)
             } else {
                 v.showAll()
             }
@@ -160,9 +170,17 @@ final class RemotePointer {
     }
 
     private func handle(_ event: TouchInterpreter.Event, onPicture: Bool) {
+        if !isLive {
+            // The last picture can still be looked at, nothing else.
+            switch event {
+            case .touched, .zoom, .pan, .viewportEnded: break
+            default: return
+            }
+        }
         switch event {
         case .move: onGesture(.move)
         case .click(.left): onGesture(.tap)
+        case .armed: onGesture(.hold)
         case .scroll: onGesture(.scroll)
         default: break
         }
@@ -325,6 +343,12 @@ final class RemotePointer {
         if !down { onClick() }
     }
 
+    /// The control for this button went away: up, if it was down.
+    func letGo(_ button: PointerButton) {
+        guard isLive, buttons & button.rawValue != 0 else { return }
+        self.button(button, down: false)
+    }
+
     // MARK: Scrolling
 
     private func scroll(_ travel: CGSize) {
@@ -398,6 +422,20 @@ final class RemotePointer {
         onChange()
     }
 
+    /// The session is over: nothing holds on to its view any more.
+    func tearDown() {
+        glide = nil
+        animation = nil
+        settle?.cancel()
+        send = { _ in }
+        onInput = {}
+        onClick = {}
+        onSwipe = { _ in }
+        onGesture = { _ in }
+        onZoom = { _ in }
+        onChange = {}
+    }
+
     /// Releases the buttons on the remote (leaving the app).
     func releaseAll() {
         flushRelease()
@@ -461,13 +499,14 @@ final class Haptics {
 
 /// The gestures the trackpad explains until each has been used.
 enum GestureHint: String, CaseIterable, Identifiable {
-    case move, tap, scroll
+    case move, tap, hold, scroll
 
     var id: String { rawValue }
     var text: String {
         switch self {
         case .move: "Slide to move the pointer"
-        case .tap: "Tap to click, hold for right click or drag"
+        case .tap: "Tap to click"
+        case .hold: "Hold for a right click, hold and slide to drag"
         case .scroll: "Two fingers scroll, pinch zooms"
         }
     }
@@ -475,6 +514,7 @@ enum GestureHint: String, CaseIterable, Identifiable {
         switch self {
         case .move: "hand.point.up.left"
         case .tap: "hand.tap"
+        case .hold: "hand.tap.fill"
         case .scroll: "hand.draw"
         }
     }

@@ -15,6 +15,9 @@ import UIKit
 final class KeyCapture: UITextView, UITextViewDelegate {
     var onEdit: (TextEdit) -> Void = { _ in }
     var onKey: (_ usage: UInt8, _ pressed: Bool) -> Void = { _, _ in }
+    /// How many characters the remote gets for one: deleting takes back that
+    /// many, none for an emoji its keyboard doesn't have.
+    var typedLength: (Character) -> Int = { _ in 1 }
     /// Text being composed that the remote hasn't got yet.
     var onComposing: (String?) -> Void = { _ in }
     private static let padding = String(repeating: " ", count: 120)
@@ -69,7 +72,8 @@ final class KeyCapture: UITextView, UITextViewDelegate {
         }
         onComposing(nil)
         let now = text ?? ""
-        let edit = TextEdit(from: sent, to: now)
+        var edit = TextEdit(from: sent, to: now)
+        edit.deletions = sent.suffix(edit.deletions).reduce(0) { $0 + typedLength($1) }
         sent = now
         if !edit.isEmpty { onEdit(edit) }
         scheduleRefill()
@@ -128,6 +132,15 @@ final class KeyCapture: UITextView, UITextViewDelegate {
     func releaseKeys() {
         for usage in pressed { onKey(usage, false) }
         pressed.removeAll()
+    }
+
+    func tearDown() {
+        releaseKeys()
+        refill?.cancel()
+        onEdit = { _ in }
+        onKey = { _, _ in }
+        onComposing = { _ in }
+        typedLength = { _ in 1 }
     }
 
     override func resignFirstResponder() -> Bool {

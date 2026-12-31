@@ -127,7 +127,7 @@ private struct ComputerCard: View {
             switch reach {
             case .online:
                 Circle().fill(.green).frame(width: 8, height: 8)
-                Text("Online")
+                Text("Online").foregroundStyle(.primary)
             case .offline:
                 Circle().strokeBorder(.secondary, lineWidth: 1.5).frame(width: 8, height: 8)
                 Text("Offline")

@@ -132,6 +132,8 @@ final class TouchSurface: UIView, UIPointerInteractionDelegate {
     private var ids: [UITouch: Int] = [:]
     private var nextID = 0
     private var timer: Timer?
+    /// The pointer's epoch these fingers came down in.
+    private var epoch = 0
     /// Fingers came down or all went up (the trackpad lights up).
     var onActive: (Bool) -> Void = { _ in }
 
@@ -166,9 +168,13 @@ final class TouchSurface: UIView, UIPointerInteractionDelegate {
     private func point(_ touch: UITouch) -> CGPoint { touch.location(in: onPicture ? superview : self) }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        if ids.isEmpty { onActive(true) }
+        if ids.isEmpty {
+            onActive(true)
+            epoch = pointer.epoch
+        }
         for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
             ids[touch] = nextID
+            guard !isStale() else { continue }
             pointer.handle(interpreter.began(nextID, at: point(touch), time: touch.timestamp), onPicture: onPicture)
             nextID += 1
         }
@@ -176,6 +182,7 @@ final class TouchSurface: UIView, UIPointerInteractionDelegate {
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard !isStale() else { return }
         let points = Dictionary(uniqueKeysWithValues: touches.compactMap { t in ids[t].map { ($0, point(t)) } })
         pointer.handle(interpreter.moved(points, time: event?.timestamp ?? CACurrentMediaTime()), onPicture: onPicture)
         schedule()
@@ -183,7 +190,7 @@ final class TouchSurface: UIView, UIPointerInteractionDelegate {
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches {
-            guard let id = ids.removeValue(forKey: touch) else { continue }
+            guard let id = ids.removeValue(forKey: touch), !isStale() else { continue }
             pointer.handle(interpreter.ended(id, at: point(touch), time: touch.timestamp), onPicture: onPicture)
         }
         if ids.isEmpty { onActive(false) }
@@ -197,13 +204,23 @@ final class TouchSurface: UIView, UIPointerInteractionDelegate {
         schedule()
     }
 
+    /// Fingers from before the session changed do nothing more: what they
+    /// began must not go on in the next one.
+    private func isStale() -> Bool {
+        guard epoch != pointer.epoch else { return false }
+        timer?.invalidate()
+        // Only ends things: a button goes up, a stretched picture settles.
+        pointer.handle(interpreter.cancelled(), onPicture: onPicture)
+        return true
+    }
+
     private func schedule() {
         timer?.invalidate()
         guard let deadline = interpreter.deadline else { return }
         // Touch timestamps count from boot, as CACurrentMediaTime does.
         let timer = Timer(timeInterval: max(deadline - CACurrentMediaTime(), 0), repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self else { return }
+                guard let self, !self.isStale() else { return }
                 self.pointer.handle(self.interpreter.tick(CACurrentMediaTime() + 0.001), onPicture: self.onPicture)
             }
         }

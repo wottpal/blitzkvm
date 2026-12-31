@@ -54,7 +54,7 @@ private let fold = CGRect(x: 0, y: 455, width: 669, height: 40)
         #expect(pad.width > 380 && pad.height > 100, "\(pad)")
         // Keys as wide as on a laptop, or nearly.
         #expect(keys.width / 15 > 40)
-        #expect(keys.height / 5.7 > 36, "\(keys)")
+        #expect(keys.height / 5.85 > 36, "\(keys)")
     }
 
     @Test func aFoldFromTopToBottomChangesNothing() {

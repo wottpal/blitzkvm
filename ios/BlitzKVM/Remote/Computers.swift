@@ -12,8 +12,9 @@ struct ComputerPreferences: Codable, Equatable {
     /// The display's EDID before Fit to iPhone changed it, until it's back.
     var originalEDID: String?
     var lastPicture: Date?
-    /// The keyboard when there is room for either.
-    var usesSystemKeyboard: Bool?
+    /// Its password is its own though its JetKVM gave the ID of another
+    /// entry: whoever answers at an address can claim one.
+    var keepsOwnPassword: Bool?
 }
 
 /// The saved computers: devices.json as on the Mac, passwords in the
@@ -45,35 +46,63 @@ final class Computers {
     }
 
     func device(_ id: String) -> Device? { devices.first { $0.id == id } }
-    func device(broker: String) -> Device? { devices.first { preferences[$0.id]?.brokerID == broker } }
+    /// The computer behind an approval broker, where that's certain: each
+    /// JetKVM names its own.
+    func device(broker: String) -> Device? {
+        let found = devices.filter { preferences[$0.id]?.brokerID == broker }
+        return found.count == 1 ? found[0] : nil
+    }
 
     /// The entry for a JetKVM that's already saved, by its ID or an address.
     func existing(deviceID: String?, addresses: [String]) -> Device? {
-        if let deviceID, let d = devices.first(where: { $0.deviceID == deviceID }) { return d }
+        if let deviceID {
+            let same = devices.filter { $0.deviceID == deviceID }
+            if let d = same.first(where: { preferences[$0.id]?.keepsOwnPassword != true }) ?? same.first { return d }
+        }
         let wanted = Set(addresses.map { $0.lowercased() })
         return devices.first { d in
             (d.deviceID == nil || deviceID == nil) && d.addresses.contains { wanted.contains($0.lowercased()) }
         }
     }
 
-    /// Adds a computer, or updates the one that's saved already. Not for one
-    /// from a link (`trusted` false): that always becomes an entry of its
-    /// own, so a stranger's address never gets a saved computer's password.
+    /// Adds a computer, or an address to the one that's saved already. Not
+    /// for one from a link (`trusted` false): that becomes an entry of its
+    /// own. Nobody can vouch for an address before its JetKVM has logged us
+    /// in, so a new one costs the stored password: it's asked for again.
     func add(_ new: Device, trusted: Bool) -> Device {
         guard trusted, var known = existing(deviceID: new.deviceID, addresses: new.addresses) else {
             save(new)
             return new
         }
+        let had = Set(known.addresses.map { $0.lowercased() }), before = account(of: known), password = Keychain.password(account: before)
+        let isNew = new.addresses.contains { !had.contains($0.lowercased()) }
         known.addresses = new.addresses + known.addresses.filter { a in !new.addresses.contains { $0.lowercased() == a.lowercased() } }
         known.certificateSHA256 = known.certificateSHA256 ?? new.certificateSHA256
+        known.deviceID = known.deviceID ?? new.deviceID
         save(known)
+        if isNew || before != account(of: known) { Keychain.deletePassword(account: before) }
+        if !isNew, let password { Keychain.setPassword(password, account: account(of: known)) }
         return known
     }
 
-    /// Whether an entry may take the ID its JetKVM gave: the ID leads to the
-    /// stored password, and whoever answers at an address can claim one.
-    func mayAdopt(deviceID: String, for id: String) -> Bool {
-        !devices.contains { $0.id != id && $0.deviceID == deviceID }
+    /// Where a computer's password is kept: with its JetKVM's ID, so it
+    /// follows it to other addresses, but only for the entry that ID was
+    /// first learned for.
+    func account(of device: Device) -> String { preferences[device.id]?.keepsOwnPassword == true ? device.id : device.credentialAccount }
+
+    /// The JetKVM told its ID, which pins it from now on. When another entry
+    /// has the same, this one keeps a password of its own.
+    func learned(deviceID: String, for id: String) {
+        guard var device = device(id), device.deviceID == nil else { return }
+        let before = account(of: device), password = Keychain.password(account: before)
+        if devices.contains(where: { $0.id != id && $0.deviceID == deviceID }) { update(id) { $0.keepsOwnPassword = true } }
+        device.deviceID = deviceID
+        save(device)
+        let after = account(of: device)
+        if before != after, let password {
+            Keychain.setPassword(password, account: after)
+            Keychain.deletePassword(account: before)
+        }
     }
 
     func save(_ device: Device) {
@@ -82,8 +111,9 @@ final class Computers {
     }
 
     func remove(_ device: Device) {
+        let account = account(of: device)
         store.remove(id: device.id)
-        if !store.uses(credentialAccount: device.credentialAccount) { Keychain.deletePassword(account: device.credentialAccount) }
+        if !store.uses(credentialAccount: account) || account == device.id { Keychain.deletePassword(account: account) }
         try? FileManager.default.removeItem(at: pictureURL(device.id))
         pictures[device.id] = nil
         preferences[device.id] = nil
@@ -97,18 +127,25 @@ final class Computers {
         devices = Self.sorted(store.devices)
     }
 
-    func update(_ id: String, _ change: (inout ComputerPreferences) -> Void) {
+    /// False when it couldn't be written.
+    @discardableResult
+    func update(_ id: String, _ change: (inout ComputerPreferences) -> Void) -> Bool {
         var p = preferences[id] ?? ComputerPreferences()
         change(&p)
-        guard p != preferences[id] else { return }
+        guard p != preferences[id] else { return true }
         preferences[id] = p
-        writePreferences()
+        return writePreferences()
     }
 
-    private func writePreferences() {
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        if let data = try? JSONEncoder().encode(preferences) {
-            try? data.write(to: folder.appendingPathComponent("phone.json"), options: [.atomic, .completeFileProtectionUnlessOpen])
+    @discardableResult
+    private func writePreferences() -> Bool {
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try JSONEncoder().encode(preferences).write(to: folder.appendingPathComponent("phone.json"), options: [.atomic, .completeFileProtectionUnlessOpen])
+            return true
+        } catch {
+            AppLog.log("phone.json: \(error.localizedDescription)")
+            return false
         }
     }
 

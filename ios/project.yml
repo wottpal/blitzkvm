@@ -7,6 +7,10 @@ options:
     iOS: "18.0"
   createIntermediateGroups: true
   developmentLanguage: en
+settings:
+  base:
+    # The engine is built for Apple silicon only.
+    EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
 configFiles:
   Debug: Config/Base.xcconfig
   Release: Config/Base.xcconfig
@@ -64,7 +68,6 @@ targets:
         OTHER_LDFLAGS: -lblitzkvm-engine -lz -lresolv
         # The engine's build script reads and writes Go's caches.
         ENABLE_USER_SCRIPT_SANDBOXING: NO
-        EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
         SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
     entitlements:

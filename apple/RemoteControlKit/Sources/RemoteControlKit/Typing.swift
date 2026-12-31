@@ -105,6 +105,14 @@ public struct TypingTable: Sendable {
         return all.contains { $0 == nil } ? nil : all.flatMap { $0! }
     }
 
+    /// How many characters the remote computer gets for `c`: none for one it
+    /// has no keys for, three for "…" on a PC.
+    public func typedLength(of c: Character) -> Int {
+        guard strokes(for: c) != nil else { return 0 }
+        if strokes[c] != nil || strokes[Character(String(c).precomposedStringWithCanonicalMapping)] != nil { return 1 }
+        return Self.plain[c]?.count ?? 1
+    }
+
     private static let plain: [Character: String] = [
         "\u{2018}": "'", "\u{2019}": "'", "\u{201A}": "'", "\u{201C}": "\"", "\u{201D}": "\"", "\u{201E}": "\"",
         "\u{2013}": "-", "\u{2014}": "-", "\u{2026}": "...", "\u{A0}": " ", "\u{202F}": " ", "\u{2009}": " ",

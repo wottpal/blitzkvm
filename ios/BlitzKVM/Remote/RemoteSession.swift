@@ -31,7 +31,6 @@ final class RemoteSession: Identifiable {
     private(set) var wrongPassword = false
     /// A short confirmation over the picture.
     private(set) var toast: String?
-    private(set) var isFitted = false
     private(set) var hasPicture = false
 
     let pointer = RemotePointer()
@@ -57,6 +56,12 @@ final class RemoteSession: Identifiable {
     @ObservationIgnored private let shownAt = Locked(0.0)
     @ObservationIgnored private var waitingSince: Double?
     @ObservationIgnored private var resizeUntil = 0.0
+    @ObservationIgnored private var displayWork: Task<Void, Never>?
+    /// This session gave the computer its display size.
+    @ObservationIgnored private var fittedHere = false
+    /// The engine's session that `connect` replaced: what it still says is
+    /// about the past.
+    @ObservationIgnored private var replaced: Int64 = 0
     @ObservationIgnored private var lastInput = 0.0
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var ended = false
@@ -67,7 +72,14 @@ final class RemoteSession: Identifiable {
 
     var isConnected: Bool { snapshot.Phase == "connected" }
     var system: RemoteSystem { device.profile == .pc ? .pc : .mac }
-    var brokerID: String? { computers.preferences[device.id]?.brokerID }
+    /// Its approval broker, where no other computer claims the same.
+    var brokerID: String? {
+        computers.preferences[device.id]?.brokerID.flatMap { computers.device(broker: $0)?.id == device.id ? $0 : nil }
+    }
+    /// The computer's display has a size from this app.
+    var isFitted: Bool { computers.preferences[device.id]?.originalEDID != nil }
+    /// Long enough without a connection to say so: what steers it dims.
+    var isAway: Bool { !isConnected && notice != nil }
 
     static var playsSound: Bool {
         get { UserDefaults.standard.bool(forKey: "playsSound") }
@@ -79,7 +91,7 @@ final class RemoteSession: Identifiable {
         self.device = device
         self.computers = computers
         address = device.addresses.first ?? ""
-        password = Keychain.password(account: device.credentialAccount)
+        password = Keychain.password(account: computers.account(of: device))
         roaming = AddressRoaming(current: address, answered: false, at: Self.now)
         stage = StageView(pointer: pointer)
         refresh = StillRefresh(engine: engine)
@@ -126,6 +138,7 @@ final class RemoteSession: Identifiable {
         pointer.onSwipe = { [weak self] in self?.swipe($0) }
         pointer.naturalScrolling = !device.invertScroll
         let capture = stage.capture
+        capture.typedLength = { [weak self] in self?.keyboard.table.typedLength(of: $0) ?? 1 }
         capture.onEdit = { [weak self] in self?.keyboard.apply($0) }
         capture.onKey = { [weak self] usage, pressed in
             guard let self else { return }
@@ -172,7 +185,12 @@ final class RemoteSession: Identifiable {
     }
 
     private func connect() {
-        guard !suspended else { return }
+        guard !suspended, !ended else { return }
+        // What was meant for the session before must not reach this one.
+        dropInput()
+        if isConnected { audio.streamEnded() }
+        replaced = snapshot.ConnectedAt ?? 0
+        snapshot = SessionSnapshot(Phase: "connecting", Status: "")
         decoder.reset()
         engine.connect(baseURL: address, password: unverifiedPassword ?? password, deviceID: device.deviceID, certSHA256: device.certificateSHA256,
                        autoQuality: device.adaptiveQuality, qualityLevel: device.qualityLevel, clientRefresh: true,
@@ -180,6 +198,7 @@ final class RemoteSession: Identifiable {
     }
 
     private func update(_ new: SessionSnapshot) {
+        guard !ended, !suspended, replaced == 0 || new.ConnectedAt != replaced else { return }
         let was = snapshot
         snapshot = new
         refresh.update(new)
@@ -190,9 +209,13 @@ final class RemoteSession: Identifiable {
             unverifiedPassword = nil
             needsPassword = true
         }
-        if new.Phase == "connected", was.Phase != "connected" { connected() }
+        if new.Phase == "connected", was.Phase != "connected" || new.ConnectedAt != was.ConnectedAt {
+            // Also after a drop too short to be seen.
+            dropInput()
+            connected()
+        }
         if new.Phase != "connected", was.Phase == "connected" {
-            setLive(false)
+            dropInput()
             audio.streamEnded()
         }
         if new.Phase == "connected" { learnIdentity(new) }
@@ -208,27 +231,24 @@ final class RemoteSession: Identifiable {
             // Kept only once the JetKVM took it.
             password = accepted
             unverifiedPassword = nil
-            Keychain.setPassword(accepted, account: device.credentialAccount)
+            Keychain.setPassword(accepted, account: computers.account(of: device))
         }
         device.lastConnected = Date()
         saveDevice()
-        Task { await restoreDisplayIfLeftBehind() }
+        // Left behind by a session that ended without putting it back (the
+        // app was closed). One that was only paused keeps its size.
+        if !fittedHere { restoreDisplay() }
         Task {
-            if let state = try? await engine.call("getApprovalsState", as: DeviceApprovals.self) {
-                computers.update(device.id) { $0.brokerID = state.enabled ? state.broker.id : nil }
-            }
+            let state = try? await engine.call("getApprovalsState", as: DeviceApprovals.self)
+            if !ended { computers.update(device.id) { $0.brokerID = state?.enabled == true ? state?.broker.id : nil } }
         }
     }
 
     private func learnIdentity(_ s: SessionSnapshot) {
-        if let id = s.DeviceID, !id.isEmpty, device.deviceID == nil, computers.mayAdopt(deviceID: id, for: device.id) {
-            let before = device.credentialAccount
+        if let id = s.DeviceID, !id.isEmpty, device.deviceID == nil {
             device.deviceID = id
             engine.pin(deviceID: id)
-            // The password follows the device, whatever its address.
-            if let password { Keychain.setPassword(password, account: device.credentialAccount) }
-            saveDevice()
-            if before != device.credentialAccount { Keychain.deletePassword(account: before) }
+            computers.learned(deviceID: id, for: device.id)
         }
         if let cert = s.CertSHA256, !cert.isEmpty, device.certificateSHA256 == nil {
             device.certificateSHA256 = cert
@@ -240,7 +260,6 @@ final class RemoteSession: Identifiable {
     /// Edits made elsewhere (its name) stay.
     private func saveDevice() {
         guard var saved = computers.device(device.id) else { return }
-        saved.deviceID = device.deviceID
         saved.certificateSHA256 = device.certificateSHA256
         saved.lastConnected = device.lastConnected
         computers.save(saved)
@@ -274,6 +293,15 @@ final class RemoteSession: Identifiable {
     private func setLive(_ on: Bool) {
         pointer.isLive = on
         keyboard.isLive = on
+    }
+
+    /// Ends every press and forgets what waits to be typed, here and, while
+    /// it's still there, on the remote computer.
+    private func dropInput() {
+        guard pointer.isLive || keyboard.isLive else { return }
+        keyboard.releaseAll()
+        pointer.releaseAll()
+        setLive(false)
     }
 
     // MARK: Every quarter second
@@ -427,78 +455,114 @@ final class RemoteSession: Identifiable {
     /// The app isn't in front any more. The picture stops at once, and iOS
     /// gives the connection a little longer, for a quick look elsewhere.
     func leave() {
-        guard !ended, !suspended, background == .invalid else { return }
+        guard !ended, leftAt == nil else { return }
         leftAt = Date()
-        keyboard.releaseAll()
-        pointer.releaseAll()
+        dropInput()
         decoder.paused = true
         engine.setVideoPaused(true)
         audio.setEnabled(false)
         background = UIApplication.shared.beginBackgroundTask(withName: "Session") { [weak self] in
-            MainActor.assumeIsolated { self?.suspend() }
+            // Time is up: this must be over when it returns.
+            MainActor.assumeIsolated {
+                self?.suspend()
+                self?.endBackground()
+            }
         }
+        guard background != .invalid else { return suspend() }
         suspendTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(20))
-            if !Task.isCancelled { self?.suspend() }
+            guard !Task.isCancelled else { return }
+            self?.suspend()
+            // The goodbye reaches the JetKVM before iOS stops the app.
+            try? await Task.sleep(for: .milliseconds(400))
+            if !Task.isCancelled { self?.endBackground() }
         }
     }
 
     /// Ends the connection cleanly, so the JetKVM is free for others and the
     /// iPhone's battery isn't used.
     private func suspend() {
-        guard !suspended, background != .invalid else { return }
+        guard !suspended, !ended else { return }
         suspended = true
-        setLive(false)
+        dropInput()
         probe?.cancel()
         probe = nil
         engine.send(command: EngineCommand(cmd: "disconnect"))
-        endBackground(after: 0.4)
     }
 
-    private func endBackground(after delay: Double) {
-        let task = background
-        background = .invalid
+    private func endBackground() {
         suspendTask?.cancel()
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { UIApplication.shared.endBackgroundTask(task) }
+        suspendTask = nil
+        guard background != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(background)
+        background = .invalid
     }
+
+    /// Sessions that go on by themselves after a pause. One that ended for a
+    /// reason (someone else took over, a wrong password) waits for the
+    /// person.
+    private static let resumable: Set<String> = ["idle", "connecting", "connected", "reconnecting", "disconnected", "rebooting"]
 
     func comeBack() {
-        guard !ended, leftAt != nil else { return }
-        let away = leftAt.map { Date().timeIntervalSince($0) } ?? 0
+        guard !ended, let left = leftAt else { return }
         leftAt = nil
-        if background != .invalid { endBackground(after: 0) }
+        endBackground()
         decoder.paused = false
         engine.setVideoPaused(false)
         applySound()
-        guard suspended else { return }
+        guard suspended else {
+            // Never cut off: the same session goes on.
+            if isConnected { setLive(true) }
+            return
+        }
         suspended = false
+        guard Self.resumable.contains(snapshot.Phase) else { return }
         connectedAt = 0
-        snapshot = SessionSnapshot(Phase: "idle", Status: "")
-        if away > 600 {
+        if Date().timeIntervalSince(left) > 600 {
             // Someone may work there by now: ask before taking over.
             snapshot = SessionSnapshot(Phase: "paused", Status: "")
             notice = Notice(title: "Session paused", detail: "Connecting again ends any other session with \(device.name).", symbol: "pause.circle.fill", busy: false, action: .reconnect)
             return
         }
+        snapshot = SessionSnapshot(Phase: "idle", Status: "")
         find()
     }
 
-    func end() async {
+    /// Over, at once: from here on it sends no input, and nothing it still
+    /// has to do touches what the next session uses.
+    func close() {
         guard !ended else { return }
-        await keepPicture()
-        keyboard.releaseAll()
-        pointer.releaseAll()
-        await restoreDisplay()
+        dropInput()
         ended = true
-        setLive(false)
         timer?.invalidate()
         monitor?.cancel()
         probe?.cancel()
+        toastTask?.cancel()
         refresh.stop()
         audio.stop()
-        engine.stop()
+        endBackground()
+        stage.capture.tearDown()
+        keyboard.tearDown()
+        pointer.tearDown()
         UIApplication.shared.isIdleTimerDisabled = false
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        if Self.playsSound { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+        // Holds the session until the computer has its display back, also
+        // when the app is left right after.
+        var time = UIBackgroundTaskIdentifier.invalid
+        let engine = engine
+        func finish() {
+            engine.stop()
+            guard time != .invalid else { return }
+            UIApplication.shared.endBackgroundTask(time)
+            time = .invalid
+        }
+        time = UIApplication.shared.beginBackgroundTask(withName: "Close") { MainActor.assumeIsolated { finish() } }
+        Task {
+            await keepPicture()
+            restoreDisplay()
+            await displayWork?.value
+            finish()
+        }
     }
 
     /// The app is about to leave the screen: the GPU is still at hand.
@@ -514,11 +578,11 @@ final class RemoteSession: Identifiable {
 
     // MARK: Actions
 
-    func show(_ text: String) {
+    func show(_ text: String, for seconds: Double = 2.2) {
         toastTask?.cancel()
         toast = text
         toastTask = Task {
-            try? await Task.sleep(for: .seconds(2.2))
+            try? await Task.sleep(for: .seconds(seconds))
             if !Task.isCancelled { toast = nil }
         }
     }
@@ -579,7 +643,10 @@ final class RemoteSession: Identifiable {
         Self.playsSound = on
         applySound()
         // The JetKVM adds its sound only while a session starts.
-        if isConnected { connect() }
+        if isConnected {
+            notice = Notice(title: "Reconnecting", detail: on ? "For the sound." : "Without the sound.", symbol: "speaker.wave.2")
+            connect()
+        }
     }
 
     private func applySound() {
@@ -618,50 +685,69 @@ final class RemoteSession: Identifiable {
     func fitDisplay(_ fit: Fit) {
         let space = pointer.viewport.frame.size
         guard isConnected, space.width > 0 else { return }
-        // Mode never gets smaller than 640×400 nor other than wide.
+        // Displays are wide, whatever the picture's place.
         let shape = CGSize(width: max(space.width, space.height), height: min(space.width, space.height))
         let mode = RemoteDisplay.mode(fitting: Double(shape.width * fit.density), Double(shape.height * fit.density), refresh: 60)
-        Task {
-            do {
-                let hex = try await engine.call("getEDID", as: String.self)
-                guard let current = RemoteDisplay.bytes(hex: hex) else { throw RemoteDisplay.EDIDError.invalid }
-                computers.update(device.id) { if $0.originalEDID == nil { $0.originalEDID = hex } }
-                let edid = try RemoteDisplay.edid(current, advertising: mode.size, refresh: mode.refresh)
-                resizeUntil = Self.now + 15
-                try await engine.call("setEDID", params: .object(["edid": .string(RemoteDisplay.hex(edid))]))
-                isFitted = true
-            } catch {
-                resizeUntil = 0
-                show("The display couldn't be resized: \(error.localizedDescription)")
+        changeDisplay { [self] in
+            let hex = try await call("getEDID", as: String.self)
+            guard let current = RemoteDisplay.bytes(hex: hex) else { throw RemoteDisplay.EDIDError.invalid }
+            // Remembered on disk first: without it, nobody could undo this.
+            guard computers.update(device.id, { if $0.originalEDID == nil { $0.originalEDID = hex } }) else {
+                throw EngineError(message: "this iPhone couldn't note the original size")
             }
+            let edid = try RemoteDisplay.edid(current, advertising: mode.size, refresh: mode.refresh)
+            resizeUntil = Self.now + 15
+            try await call("setEDID", params: .object(["edid": .string(RemoteDisplay.hex(edid))]))
+            fittedHere = true
         }
     }
 
     /// Back to the display the computer had.
-    func restoreDisplay() async {
-        guard isConnected, let original = computers.preferences[device.id]?.originalEDID else { return }
-        do {
+    func restoreDisplay() {
+        guard isConnected, computers.preferences[device.id]?.originalEDID != nil else { return }
+        changeDisplay { [self] in
+            guard let original = computers.preferences[device.id]?.originalEDID else { return }
             resizeUntil = Self.now + 15
-            let engine = engine
-            try await withThrowingTaskGroup(of: Void.self) { group in
-                group.addTask { try await engine.call("setEDID", params: .object(["edid": .string(original)])) }
-                group.addTask {
-                    try await Task.sleep(for: .seconds(3))
-                    throw CancellationError()
-                }
-                try await group.next()
-                group.cancelAll()
-            }
+            try await call("setEDID", params: .object(["edid": .string(original)]))
             computers.update(device.id) { $0.originalEDID = nil }
-            isFitted = false
-        } catch {
-            AppLog.log("\(device.name): the display's size couldn't be restored: \(error.localizedDescription)")
+            fittedHere = false
         }
     }
 
-    /// The last session ended without putting the display back (the app was
-    /// closed). One that was only paused keeps its size.
-    private func restoreDisplayIfLeftBehind() async {
-        if !isFitted { await restoreDisplay() }
+    /// One change of the display after the other, in the order asked for.
+    private func changeDisplay(_ change: @escaping () async throws -> Void) {
+        let before = displayWork
+        displayWork = Task {
+            await before?.value
+            do { try await change() } catch {
+                resizeUntil = 0
+                AppLog.log("\(device.name): display: \(error.localizedDescription)")
+                if !ended { show("The display couldn't be resized: \(error.localizedDescription)") }
+            }
+        }
+    }
+
+    /// A call that ends after `seconds`, answered or not.
+    private func call<T: Decodable & Sendable>(_ method: String, params: JSONValue? = nil, within seconds: Double = 4, as type: T.Type) async throws -> T {
+        let engine = engine
+        return try await withCheckedThrowingContinuation { continuation in
+            var done = false
+            func finish(_ result: Result<T, Error>) {
+                guard !done else { return }
+                done = true
+                continuation.resume(with: result)
+            }
+            Task {
+                do { finish(.success(try await engine.call(method, params: params, as: type))) } catch { finish(.failure(error)) }
+            }
+            Task {
+                try? await Task.sleep(for: .seconds(seconds))
+                finish(.failure(EngineError(message: "the JetKVM didn't answer")))
+            }
+        }
+    }
+
+    private func call(_ method: String, params: JSONValue) async throws {
+        _ = try await call(method, params: params, as: JSONValue.self)
     }
 }

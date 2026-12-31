@@ -87,6 +87,19 @@ import Testing
         #expect(v.rect.minX == 0 && v.rect.minY == 0)
     }
 
+    /// A dialog on the right of the desktop, clicked at its left edge: the
+    /// zoom shows it whole.
+    @Test func focusShowsTheWindowNotTheDesktopBeside() {
+        var v = Viewport()
+        v.setFrame(CGRect(x: 0, y: 0, width: 402, height: 480))
+        v.setContent(CGSize(width: 1920, height: 1080))
+        v.focus(on: CGPoint(x: 1280, y: 490), scale: v.fillScale)
+        #expect(v.view(CGPoint(x: 1230, y: 0)).x >= 0)
+        #expect(v.view(CGPoint(x: 1850, y: 0)).x <= 402)
+        v.focus(on: CGPoint(x: 5, y: 5), scale: v.fillScale * 2)
+        #expect(v.rect.minX == 0 && v.frame.contains(v.view(CGPoint(x: 5, y: 5))))
+    }
+
     @Test func emptyIsHarmless() {
         var v = Viewport()
         v.pan(by: CGSize(width: 5, height: 5))

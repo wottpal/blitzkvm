@@ -113,6 +113,17 @@ public struct Viewport: Equatable, Sendable {
         if !rubber { settle() }
     }
 
+    /// Zooms to `scale` around a remote point so that the window under it
+    /// is likely to show whole: a point in the right half of the desktop
+    /// comes to lie left of the middle, with what's beside it in view.
+    public mutating func focus(on remote: CGPoint, scale wanted: CGFloat) {
+        guard content.width > 0, content.height > 0 else { return }
+        scale = min(max(wanted, fitScale), maximumScale)
+        let x = 1 - min(max(remote.x / content.width, 0.2), 0.8), y = 1 - min(max(remote.y / content.height, 0.2), 0.8)
+        center = CGPoint(x: remote.x + (0.5 - x) * frame.width / scale, y: remote.y + (0.5 - y) * frame.height / scale)
+        settle()
+    }
+
     /// Moves the picture with the fingers. While `rubber`, past its edges it
     /// follows them less and less.
     public mutating func pan(by delta: CGSize, rubber: Bool = false) {

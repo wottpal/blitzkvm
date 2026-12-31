@@ -177,6 +177,17 @@ private struct Hand {
     }
 }
 
+@Suite struct FingerCountTests {
+    @Test func oneOfThreeFingersLeftIsNoSwipe() {
+        var h = Hand(.trackpad)
+        for i in 0..<3 { h.down(i, p(CGFloat(i) * 60, 300), Double(i) * 0.02) }
+        h.up(1, p(60, 300), 0.2); h.up(2, p(120, 300), 0.22)
+        h.move([0: p(60, 300)], 0.4)
+        h.up(0, p(60, 300), 0.5)
+        #expect(h.actions.isEmpty)
+    }
+}
+
 @Suite struct DirectTests {
     @Test func tapClicksUnderTheFinger() {
         var h = Hand(.direct)
@@ -308,6 +319,19 @@ private extension Array where Element: Comparable {
         #expect(m.consume().isEmpty) // Tab
         #expect(m.up(.command, at: 0.3) == [.init(0xE3, false)])
         #expect(m[.command] == .off)
+    }
+
+    /// Folding the iPhone takes the touch away: Command must not stay on.
+    @Test func aCancelledTouchLeavesNothingOn() {
+        var m = ModifierKeys()
+        _ = m.down(.command, at: 0)
+        #expect(m.cancel(.command) == [.init(0xE3, false)])
+        #expect(m.active.isEmpty)
+        #expect(m.up(.command, at: 0.1).isEmpty)
+        #expect(m.cancel(.command).isEmpty)
+        // Not the first half of a lock either.
+        _ = m.down(.command, at: 0.2); _ = m.up(.command, at: 0.25)
+        #expect(m[.command] == .once)
     }
 
     @Test func releaseAllReleasesWhatIsDown() {

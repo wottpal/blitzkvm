@@ -86,16 +86,23 @@ final class KeysView: UIView {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { touches.forEach(lift) }
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { touches.forEach(lift) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { touches.forEach { lift($0, cancelled: true) } }
 
-    private func lift(_ touch: UITouch) {
+    private func lift(_ touch: UITouch) { lift(touch, cancelled: false) }
+
+    private func lift(_ touch: UITouch, cancelled: Bool) {
         guard let cap = touched.removeValue(forKey: touch), let key = cap.key else { return }
         cap.isDown = false
-        if case .modifier(let m) = key.cap { keyboard.modifierUp(m) } else { keyboard.release(key.usage) }
+        if case .modifier(let m) = key.cap {
+            if cancelled { keyboard.modifierCancelled(m) } else { keyboard.modifierUp(m) }
+        } else {
+            keyboard.release(key.usage)
+        }
         refresh()
     }
 
-    private func letGo() { Array(touched.keys).forEach(lift) }
+    /// The keys go away from under the fingers: nothing stays down or on.
+    private func letGo() { Array(touched.keys).forEach { lift($0, cancelled: true) } }
 
     override func willMove(toWindow newWindow: UIWindow?) {
         super.willMove(toWindow: newWindow)
@@ -180,7 +187,7 @@ final class KeysView: UIView {
                 label.font = .systemFont(ofSize: min(size * 0.38, 15), weight: .medium)
                 accessibilityLabel = usage == HID.space ? "Space" : usage == HID.escape ? "Escape" : name
             case .symbol(_, let name, let spoken):
-                symbol(name, key.height < 1 ? 0.5 : 0.36)
+                symbol(name)
                 accessibilityLabel = spoken
             case .modifier(let m):
                 let (name, sign) = Self.name(m, system)

@@ -25,6 +25,8 @@ final class AppModel {
     let computers = Computers()
     /// The computer on screen.
     private(set) var remote: RemoteSession?
+    /// A request to review over the open session.
+    var overSession: OpenRequest?
     var adding: AddRequest?
     /// A request to open (a notification was tapped).
     var openRequest: String?
@@ -98,7 +100,8 @@ final class AppModel {
     func closeRemote() {
         guard let session = remote else { return }
         remote = nil
-        Task { await session.end() }
+        overSession = nil
+        session.close()
     }
 
     // MARK: Lifecycle
@@ -164,8 +167,14 @@ final class AppModel {
             await session.deny(notification: userInfo, identifier: response.notification.request.identifier)
             if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
         case UNNotificationDefaultActionIdentifier:
-            screen = .requests
-            if let r = await session.request(for: userInfo, identifier: response.notification.request.identifier) { openRequest = r.id }
+            let request = await session.request(for: userInfo, identifier: response.notification.request.identifier)
+            if remote != nil {
+                // Over the session, whichever computer asks.
+                overSession = request
+            } else {
+                screen = .requests
+                if let request { openRequest = request.id }
+            }
         default:
             break
         }

@@ -84,6 +84,52 @@ final class RemotePointerTests: XCTestCase {
         XCTAssertEqual(wire.pointer.last?.buttons, 0)
     }
 
+    /// Fingers down before the connection came back press nothing in it.
+    func testADragDoesntSurviveAReconnect() {
+        let p = pointer()
+        p.handle([.touched, .press(.left)], onPicture: false)
+        let before = p.epoch
+        p.isLive = false
+        p.handle([.press(.left)], onPicture: false)
+        XCTAssertFalse(p.isDragging)
+        p.isLive = true
+        XCTAssertGreaterThan(p.epoch, before)
+        p.handle([.move(by: CGSize(width: 50, height: 0), speed: 300)], onPicture: false)
+        XCTAssertEqual(wire.pointer.last?.buttons, 0)
+    }
+
+    /// Pressed with one mouse, released with it: not left down when the
+    /// other takes over.
+    func testTheBIOSPointerReleasesWhatWasPressed() {
+        let p = pointer()
+        p.button(.left, down: true)
+        XCTAssertEqual(wire.pointer.last?.buttons, 1)
+        p.relative = true
+        XCTAssertEqual(wire.frames.last?.0, .absPointer)
+        XCTAssertEqual(wire.pointer.last?.buttons, 0)
+        let n = wire.frames.count
+        p.letGo(.left) // its control went away: nothing is down
+        XCTAssertEqual(wire.frames.count, n)
+    }
+
+    func testAControlThatGoesAwayReleasesItsButton() {
+        let p = pointer()
+        p.button(.right, down: true)
+        XCTAssertEqual(wire.pointer.last?.buttons, 2)
+        p.letGo(.right)
+        XCTAssertEqual(wire.pointer.last?.buttons, 0)
+    }
+
+    /// Where the pointer is stays what it is, however often it's asked.
+    func testNothingDrifts() {
+        let p = pointer()
+        p.handle([.moveTo(CGPoint(x: 300, y: 180))], onPicture: true)
+        let first = wire.pointer.last!
+        for _ in 0..<500 { p.handle([.moveTo(p.pointerInView)], onPicture: true) }
+        XCTAssertEqual(wire.pointer.last!.x, first.x, accuracy: 1)
+        XCTAssertEqual(wire.pointer.last!.y, first.y, accuracy: 1)
+    }
+
     func testFingersScrollThePictureWithThem() {
         let p = pointer()
         p.handle([.touched, .scroll(by: CGSize(width: 0, height: 20), from: nil)], onPicture: false)
@@ -205,6 +251,17 @@ final class RemoteKeyboardTests: XCTestCase {
         XCTAssertTrue(k.modifiers.active.isEmpty)
     }
 
+    func testStoppingWithAModifierOnTurnsItOff() async {
+        let k = keyboard()
+        k.modifierDown(.command); k.modifierUp(.command); k.modifierDown(.command); k.modifierUp(.command)
+        XCTAssertEqual(k.modifiers[.command], .locked)
+        k.type(String(repeating: "a", count: 200))
+        k.cancelTyping()
+        XCTAssertTrue(k.modifiers.active.isEmpty)
+        XCTAssertFalse(k.keysHeld)
+        XCTAssertEqual(wire.keys.filter { $0 == "+E3" }.count, wire.keys.filter { $0 == "-E3" }.count)
+    }
+
     func testNamesWhatTheLayoutLacks() async {
         let k = keyboard()
         k.type("a😀b")
@@ -245,6 +302,21 @@ final class KeyCaptureTests: XCTestCase {
         for _ in 0..<60 { c.deleteBackward() }
         XCTAssertEqual(deleted, 60)
         XCTAssertTrue(c.hasText)
+    }
+
+    /// An emoji the remote never got takes nothing with it when deleted.
+    func testDeletingWhatWasNeverTyped() {
+        let c = KeyCapture()
+        let table = TypingTable.table(layout: "de-DE", system: .mac)
+        var edits: [TextEdit] = []
+        c.onEdit = { edits.append($0) }
+        c.typedLength = { table.typedLength(of: $0) }
+        c.insertText("a")
+        c.insertText("😀")
+        c.deleteBackward()
+        XCTAssertEqual(edits.map(\.deletions).reduce(0, +), 0)
+        c.deleteBackward()
+        XCTAssertEqual(edits.map(\.deletions).reduce(0, +), 1)
     }
 
     func testComposedTextWaitsUntilItsFinal() {
@@ -329,12 +401,59 @@ final class ComputersTests: XCTestCase {
 
         let added = c.add(shown.device, trusted: false)
         XCTAssertNotEqual(added.id, mine.id)
-        XCTAssertNotEqual(added.credentialAccount, mine.credentialAccount)
+        XCTAssertNotEqual(c.account(of: added), c.account(of: mine))
         XCTAssertEqual(c.device(mine.id)?.addresses, ["192.168.1.40"])
-        // Connected, the stranger claims the ID: it isn't believed, or the
-        // next connection would use the stored password.
-        XCTAssertFalse(c.mayAdopt(deviceID: "id-1", for: added.id))
-        XCTAssertTrue(c.mayAdopt(deviceID: "id-2", for: added.id))
+        // Connected, the stranger claims the ID. It's pinned, and still the
+        // next connection doesn't use the stored password.
+        c.learned(deviceID: "id-1", for: added.id)
+        let stranger = try XCTUnwrap(c.device(added.id))
+        XCTAssertEqual(stranger.deviceID, "id-1")
+        XCTAssertNotEqual(c.account(of: stranger), c.account(of: mine))
+        // Nor does it after a restart, and a code for the ID means mine.
+        let again = Computers(folder: folder)
+        XCTAssertNotEqual(again.account(of: stranger), again.account(of: mine))
+        XCTAssertEqual(again.existing(deviceID: "id-1", addresses: [])?.id, mine.id)
+    }
+
+    /// The attack: a code on a screen with the ID of a saved JetKVM and a
+    /// stranger's address. The password doesn't go there unasked.
+    func testAScannedCodeCantRedirectAStoredPassword() {
+        let c = Computers(folder: folder), id = UUID().uuidString
+        let mine = Device(name: "Mac", addresses: ["192.168.1.40"], deviceID: id)
+        c.save(mine)
+        Keychain.setPassword("mine", account: c.account(of: mine))
+        defer { Keychain.deletePassword(account: c.account(of: mine)) }
+        // The same code again changes nothing.
+        XCTAssertNotNil(Keychain.password(account: c.account(of: c.add(mine, trusted: true))))
+        let updated = c.add(Device(name: "Mac", addresses: ["evil.example"], deviceID: id), trusted: true)
+        XCTAssertEqual(updated.id, mine.id)
+        XCTAssertNil(Keychain.password(account: c.account(of: updated)))
+    }
+
+    /// A password moves with its computer once the JetKVM told its ID.
+    func testAPasswordFollowsTheLearnedID() {
+        let c = Computers(folder: folder), id = UUID().uuidString
+        let d = Device(name: "Mac", addresses: ["mac.local"])
+        c.save(d)
+        Keychain.setPassword("pw", account: c.account(of: d))
+        c.learned(deviceID: id, for: d.id)
+        let after = c.device(d.id)!
+        defer { Keychain.deletePassword(account: c.account(of: after)) }
+        XCTAssertEqual(after.deviceID, id)
+        XCTAssertEqual(Keychain.password(account: c.account(of: after)), "pw")
+        XCTAssertNil(Keychain.password(account: d.id))
+    }
+
+    /// Two JetKVMs that name the same broker: neither is taken for the one
+    /// that asks.
+    func testAClaimedBrokerIsNobodys() {
+        let c = Computers(folder: folder)
+        let a = Device(name: "A", addresses: ["a"]), b = Device(name: "B", addresses: ["b"])
+        c.save(a); c.save(b)
+        c.update(a.id) { $0.brokerID = "broker" }
+        XCTAssertEqual(c.device(broker: "broker")?.id, a.id)
+        c.update(b.id) { $0.brokerID = "broker" }
+        XCTAssertNil(c.device(broker: "broker"))
     }
 
     func testAScannedCodeAddsAddressesToASavedComputer() {

@@ -20,6 +20,8 @@ struct SessionView: View {
     @State private var composeHeight: CGFloat = 0
     @State private var askPower: RemoteSession.Power?
     @State private var password = ""
+    @AppStorage("explainedFullScreen") private var explained = false
+    @Environment(AppModel.self) private var model
     @AppStorage("touchMode") private var touchMode = PointerMode.trackpad
     @AppStorage("pointerSpeed") private var pointerSpeed = 1.0
 
@@ -47,6 +49,19 @@ struct SessionView: View {
         .onAppear {
             session.pointer.speed = pointerSpeed
             session.stage.capture.becomeFirstResponder()
+        }
+        .onDisappear {
+            session.pointer.onZoom = { _ in }
+            session.pointer.onGesture = { _ in }
+        }
+        .sheet(item: Binding(get: { model.overSession }, set: { model.overSession = $0 })) { request in
+            if let approvals = model.session {
+                NavigationStack {
+                    ReviewView(requestID: request.id)
+                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { model.overSession = nil } } }
+                }
+                .approvals(approvals)
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
@@ -126,10 +141,13 @@ struct SessionView: View {
                     .offset(y: top)
             }
 
-            if let pad = layout.trackpad { TrackpadPanel(session: session).place(pad) }
-            if let left = layout.leftClick { ClickButton(session: session, button: .left).place(left) }
-            if let right = layout.rightClick { ClickButton(session: session, button: .right).place(right) }
-            if let keys = layout.keys { Keys.computer(session.keyboard).place(keys).transition(.opacity) }
+            Group {
+                if let pad = layout.trackpad { TrackpadPanel(session: session).place(pad) }
+                if let left = layout.leftClick { ClickButton(session: session, button: .left).place(left) }
+                if let right = layout.rightClick { ClickButton(session: session, button: .right).place(right) }
+                if let keys = layout.keys { Keys.computer(session.keyboard).place(keys).transition(.opacity) }
+            }
+            .modifier(Dimmed(when: session.isAway))
 
             overlays(layout)
 
@@ -154,6 +172,14 @@ struct SessionView: View {
             }
         }
         .foregroundStyle(.white)
+        // The one place that decides which keyboard is up: also when the
+        // iPhone is turned or folded.
+        .onChange(of: keyboardShown && usesSystem(size), initial: true) { _, on in session.stage.capture.showsKeyboard = on }
+        .onChange(of: layout.trackpad == nil && touchMode == .trackpad && session.hasPicture, initial: true) { _, on in
+            guard on, !explained else { return }
+            explained = true
+            session.show("Slide anywhere to move the pointer, tap to click", for: 5)
+        }
     }
 
     private func showsKeyRow(_ size: CGSize) -> Bool { composing || keyboardShown && usesSystem(size) }
@@ -164,7 +190,7 @@ struct SessionView: View {
 
     // MARK: Keyboard
 
-    private func toggleKeyboard(_ size: CGSize, laptop: Bool) {
+    private func toggleKeyboard(laptop: Bool) {
         if laptop {
             // The computer's keys are there anyway: this changes to iOS's.
             prefersSystem.toggle()
@@ -172,7 +198,6 @@ struct SessionView: View {
         } else {
             keyboardShown.toggle()
         }
-        session.stage.capture.showsKeyboard = keyboardShown && usesSystem(size)
         session.stage.capture.becomeFirstResponder()
     }
 
@@ -180,7 +205,6 @@ struct SessionView: View {
         composing = false
         keyboardShown = false
         prefersSystem = false
-        session.stage.capture.showsKeyboard = false
         session.stage.capture.becomeFirstResponder()
     }
 
@@ -191,17 +215,17 @@ struct SessionView: View {
         let arrangement = vertical ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 6))
         arrangement {
             ControlButton(symbol: "xmark", label: "Disconnect", action: close)
-            if vertical {
-                Spacer(minLength: 0)
-            } else {
-                SessionTitle(session: session).frame(maxWidth: .infinity, alignment: .leading)
+            SessionTitle(session: session, vertical: vertical)
+                .frame(maxWidth: vertical ? nil : .infinity, maxHeight: vertical ? .infinity : nil, alignment: vertical ? .top : .leading)
+            Group {
+                ZoomButton(session: session)
+                ShortcutsMenu(session: session) { ControlFace(symbol: "command") }
+                ControlButton(symbol: keyboardSymbol(layout), label: keyboardLabel(layout), isOn: keyboardShown && !layout.isLaptop) {
+                    toggleKeyboard(laptop: layout.isLaptop)
+                }
+                MoreMenu(session: session, touchMode: $touchMode, askPower: $askPower) { ControlFace(symbol: "ellipsis") }
             }
-            ZoomButton(session: session)
-            ShortcutsMenu(session: session) { ControlFace(symbol: "command") }
-            ControlButton(symbol: keyboardSymbol(layout), label: keyboardLabel(layout), isOn: keyboardShown && !layout.isLaptop) {
-                toggleKeyboard(size, laptop: layout.isLaptop)
-            }
-            MoreMenu(session: session, touchMode: $touchMode, askPower: $askPower) { ControlFace(symbol: "ellipsis") }
+            .modifier(Dimmed(when: session.isAway))
         }
     }
 
@@ -272,6 +296,17 @@ private extension View {
 
 // MARK: Parts
 
+/// Does nothing until the connection is back, and looks it.
+private struct Dimmed: ViewModifier {
+    let when: Bool
+    func body(content: Content) -> some View {
+        content
+            .opacity(when ? 0.35 : 1)
+            .disabled(when)
+            .animation(.easeOut(duration: 0.2), value: when)
+    }
+}
+
 struct ControlFace: View {
     let symbol: String
     var isOn = false
@@ -314,16 +349,33 @@ private struct ZoomButton: View {
 
 private struct SessionTitle: View {
     let session: RemoteSession
+    /// Beside the picture: narrow, below Disconnect.
+    let vertical: Bool
+
+    private var facts: [String] {
+        session.isConnected ? [session.route, session.roundTrip.map { "\($0) ms" }].compactMap { $0 } : []
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(session.device.name).font(.subheadline.weight(.semibold)).lineLimit(1)
-            if session.isConnected {
-                Text([session.route, session.roundTrip.map { "\($0) ms" }].compactMap { $0 }.joined(separator: " · "))
-                    .font(.caption).monospacedDigit().foregroundStyle(.white.opacity(0.65)).lineLimit(1)
+        Group {
+            if vertical {
+                VStack(spacing: 1) {
+                    Text(session.device.name).font(.caption2.weight(.semibold)).lineLimit(2).multilineTextAlignment(.center)
+                    ForEach(facts, id: \.self) { Text($0).font(.caption2).monospacedDigit().foregroundStyle(.white.opacity(0.65)).lineLimit(1) }
+                }
+                .minimumScaleFactor(0.8)
+                .frame(width: 64)
+                .dynamicTypeSize(...DynamicTypeSize.large)
+            } else {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(session.device.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    if !facts.isEmpty {
+                        Text(facts.joined(separator: " · ")).font(.caption).monospacedDigit().foregroundStyle(.white.opacity(0.65)).lineLimit(1)
+                    }
+                }
+                .padding(.leading, 6)
             }
         }
-        .padding(.leading, 6)
         .accessibilityElement(children: .combine)
     }
 }
@@ -344,11 +396,13 @@ private struct TrackpadPanel: View {
                     .animation(.easeOut(duration: active ? 0.05 : 0.25), value: active)
             }
             .overlay {
-                ViewThatFits(in: .vertical) {
-                    hints
-                    Color.clear
+                if session.isConnected {
+                    ViewThatFits(in: .vertical) {
+                        hints
+                        Color.clear
+                    }
+                    .allowsHitTesting(false)
                 }
-                .allowsHitTesting(false)
             }
             .onAppear {
                 session.pointer.onGesture = { g in
@@ -384,20 +438,36 @@ private struct ClickButton: View {
     let button: PointerButton
     @GestureState private var isDown = false
 
+    private var name: String { button == .left ? "Click" : "Right Click" }
+    private var symbol: String { button == .left ? "cursorarrow.click" : "contextualmenu.and.cursorarrow" }
+
     var body: some View {
         RoundedRectangle(cornerRadius: 14, style: .continuous)
             .fill(.white.opacity(isDown ? 0.3 : 0.1))
             .overlay {
-                Image(systemName: button == .left ? "cursorarrow.click" : "contextualmenu.and.cursorarrow")
-                    .accessibilityHidden(true)
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.75))
+                ViewThatFits {
+                    HStack(spacing: 8) {
+                        Image(systemName: symbol)
+                        Text(name)
+                    }
+                    VStack(spacing: 5) {
+                        Image(systemName: symbol)
+                        Text(name).font(.footnote.weight(.medium))
+                    }
+                    Image(systemName: symbol)
+                }
+                .padding(6)
+                .accessibilityHidden(true)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.white.opacity(0.85))
             }
             .contentShape(.rect)
             .gesture(DragGesture(minimumDistance: 0).updating($isDown) { _, down, _ in down = true })
             .onChange(of: isDown) { _, down in session.pointer.button(button, down: down) }
+            // Folded or turned while it was held.
+            .onDisappear { session.pointer.letGo(button) }
             .accessibilityElement()
-            .accessibilityLabel(button == .left ? "Left Click" : "Right Click")
+            .accessibilityLabel(name)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { session.pointer.click(button) }
     }
@@ -473,23 +543,22 @@ private struct ApprovalBanner: View {
 
     var body: some View {
         if let approvals = model.session, let broker = session.brokerID {
-            Watcher(session: session, approvals: approvals, center: approvals.center, broker: broker)
+            Watcher(approvals: approvals, center: approvals.center, broker: broker) { model.overSession = $0 }
         }
     }
 
     private struct Watcher: View {
-        let session: RemoteSession
         let approvals: ApproverSession
         @ObservedObject var center: ApprovalCenter
         let broker: String
-        @State private var open: OpenRequest?
+        let open: (OpenRequest) -> Void
 
         private var pending: OpenRequest? { center.requests.first { $0.brokerID == broker && $0.isPending && approvals.sent[$0.id] == nil } }
 
         var body: some View {
             Group {
                 if let request = pending {
-                    Button { open = request } label: {
+                    Button { open(request) } label: {
                         HStack(spacing: 10) {
                             Image(systemName: ApprovalSummary.symbol(request.ask.kind)).font(.system(size: 17, weight: .semibold))
                             VStack(alignment: .leading, spacing: 1) {
@@ -513,14 +582,6 @@ private struct ApprovalBanner: View {
             }
             .animation(.spring(response: 0.35, dampingFraction: 0.9), value: pending?.id)
             .task { await approvals.poll(every: 4) }
-            .sheet(item: $open) { request in
-                NavigationStack {
-                    ReviewView(requestID: request.id)
-                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { open = nil } } }
-                }
-                .environment(approvals)
-                .environmentObject(center)
-            }
         }
     }
 }

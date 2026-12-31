@@ -16,12 +16,11 @@ public struct ComputerKeys: Sendable {
     public struct Key: Identifiable, Hashable, Sendable {
         public var id: String
         public var cap: Cap
-        /// In units of the 15 a row has, and of its row's height.
+        /// In units of the 15 a row has.
         public var x, width: CGFloat
-        public var y, height: CGFloat
 
-        public init(id: String, cap: Cap, x: CGFloat, width: CGFloat, y: CGFloat = 0, height: CGFloat = 1) {
-            (self.id, self.cap, self.x, self.width, self.y, self.height) = (id, cap, x, width, y, height)
+        public init(id: String, cap: Cap, x: CGFloat, width: CGFloat) {
+            (self.id, self.cap, self.x, self.width) = (id, cap, x, width)
         }
 
         public var usage: UInt8 {
@@ -66,7 +65,7 @@ public struct ComputerKeys: Sendable {
         functions.append((.symbol(HID.delete, "delete.forward", "Forward Delete"), 1.25))
         let digits: [UInt8] = Array(0x1E...0x27) + [0x2D, 0x2E]
         rows = [
-            row(0, functions, height: 0.7),
+            row(0, functions, height: 0.85),
             row(1, characters([corner] + digits) + [(.symbol(HID.backspace, "delete.backward", "Delete"), 2)]),
             row(2, [(.symbol(HID.tab, "arrow.right.to.line", "Tab"), 1.5)] + characters(letters("qwertyuiop") + [0x2F, 0x30])
                 + [(.character(0x31), 1.5)]),
@@ -79,16 +78,9 @@ public struct ComputerKeys: Sendable {
         // Command.
         let left: [ModifierKeys.Key] = system == .mac ? [.control, .option, .command] : [.control, .command, .option]
         let right: [ModifierKeys.Key] = system == .mac ? [.command, .option] : [.option, .control]
-        var last = row(5, left.map { (.modifier($0), 1.25) } + [(.named(HID.space, ""), 5.75)] + right.map { (.modifier($0), 1.25) } + [(.named(0, ""), 3)])
-        let arrows = last.keys.removeLast()
-        let w = arrows.width / 3
-        last.keys += [
-            Key(id: "left", cap: .symbol(HID.left, "arrowtriangle.left.fill", "Left"), x: arrows.x, width: w, y: 0.5, height: 0.5),
-            Key(id: "up", cap: .symbol(HID.up, "arrowtriangle.up.fill", "Up"), x: arrows.x + w, width: w, y: 0, height: 0.5),
-            Key(id: "down", cap: .symbol(HID.down, "arrowtriangle.down.fill", "Down"), x: arrows.x + w, width: w, y: 0.5, height: 0.5),
-            Key(id: "right", cap: .symbol(HID.right, "arrowtriangle.right.fill", "Right"), x: arrows.x + w * 2, width: w, y: 0.5, height: 0.5),
-        ]
-        rows.append(last)
+        let arrows: [(Cap, CGFloat)] = [(.symbol(HID.left, "arrow.left", "Left"), 1), (.symbol(HID.down, "arrow.down", "Down"), 1),
+                                        (.symbol(HID.up, "arrow.up", "Up"), 1), (.symbol(HID.right, "arrow.right", "Right"), 1)]
+        rows.append(row(5, left.map { (.modifier($0), 1.2) } + [(.named(HID.space, ""), 5)] + right.map { (.modifier($0), 1.2) } + arrows))
     }
 
     /// Every key's frame in a keyboard of `size`, `gap` between them.
@@ -100,7 +92,7 @@ public struct ComputerKeys: Sendable {
             defer { y += row.height * line }
             let height = row.height * line
             return row.keys.map { key in
-                (key, CGRect(x: key.x * unit, y: y + key.y * height, width: key.width * unit - gap, height: key.height * height - gap))
+                (key, CGRect(x: key.x * unit, y: y, width: key.width * unit - gap, height: height - gap))
             }
         }
     }

@@ -47,16 +47,27 @@ struct KeyRow: View {
         return Keys.row(session.keyboard, caps)
     }
 
-    /// Keys used now and then, which scroll.
+    /// Keys used now and then, which scroll: as many whole ones as fit, and
+    /// the edge of the next.
     private var more: some View {
+        GeometryReader { proxy in
+            let gap: CGFloat = 5, count = max(((proxy.size.width - Self.peek) / (46 + gap)).rounded(.down), 1)
+            extras(keyWidth: (proxy.size.width - Self.peek) / count - gap, gap: gap)
+        }
+    }
+
+    /// What shows of the next key, fading out.
+    private static let peek: CGFloat = 14
+
+    private func extras(keyWidth: CGFloat, gap: CGFloat) -> some View {
         ScrollView(.horizontal) {
-            HStack(spacing: 5) {
+            HStack(spacing: gap) {
                 ForEach(Self.extras, id: \.usage) { key in
                     Button { session.keyboard.tap(key.usage) } label: {
                         Text(key.label)
                             .font(.system(size: 14, weight: .medium))
-                            .padding(.horizontal, 11)
-                            .frame(minWidth: 42, maxHeight: .infinity)
+                            .frame(width: keyWidth)
+                            .frame(maxHeight: .infinity)
                             .background(.white.opacity(0.1), in: .rect(cornerRadius: 8, style: .continuous))
                             .contentShape(.rect)
                     }
@@ -64,13 +75,16 @@ struct KeyRow: View {
                     .accessibilityLabel(key.spoken)
                 }
             }
+            .scrollTargetLayout()
         }
+        .scrollTargetBehavior(.viewAligned)
+        .contentMargins(.trailing, Self.peek, for: .scrollContent)
         .scrollIndicators(.hidden)
         .mask {
             // Fades out where more keys follow.
             HStack(spacing: 0) {
                 Color.black
-                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 22)
+                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: Self.peek)
             }
         }
     }
@@ -82,7 +96,7 @@ struct KeyRow: View {
 
     private var tools: some View {
         HStack(spacing: 5) {
-            ToolButton(symbol: composing ? "character.cursor.ibeam" : "text.bubble", label: composing ? "Type Directly" : "Write First, Then Send", isOn: composing) {
+            ToolButton(symbol: "text.bubble", label: composing ? "Type Directly" : "Write First, Then Send", isOn: composing) {
                 composing.toggle()
             }
             ToolButton(symbol: "keyboard.chevron.compact.down", label: "Hide Keyboard", action: hide)
@@ -100,7 +114,7 @@ struct ComposeLine: View {
     @FocusState.Binding var focused: Bool
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 8) {
+        HStack(alignment: .bottom, spacing: 6) {
             TextField("Write to \(session.device.name)", text: $text, axis: .vertical)
                 .lineLimit(1...4)
                 .focused($focused)
@@ -108,14 +122,23 @@ struct ComposeLine: View {
                 .padding(.vertical, 10)
                 .background(.white.opacity(0.12), in: .rect(cornerRadius: 20, style: .continuous))
             Button { send(andReturn: false) } label: {
-                Image(systemName: "text.insert").font(.system(size: 17, weight: .medium)).frame(width: 40, height: 40)
+                Text("Type").font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 42)
+                    .background(.white.opacity(0.14), in: .capsule)
             }
             .buttonStyle(PressedStyle())
             .accessibilityLabel("Type It Without Return")
             Button { send(andReturn: true) } label: {
-                Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold)).foregroundStyle(.black)
-                    .frame(width: 40, height: 40)
-                    .background(.white, in: .circle)
+                HStack(spacing: 5) {
+                    Text("Type")
+                    Image(systemName: "return")
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.black)
+                .padding(.horizontal, 13)
+                .frame(minHeight: 42)
+                .background(.white, in: .capsule)
             }
             .buttonStyle(PressedStyle())
             .accessibilityLabel("Type It and Press Return")

@@ -43,6 +43,15 @@ import Testing
         #expect(strokes.count == 2)
     }
 
+    @Test func countsWhatTheComputerGets() {
+        let pc = TypingTable.table(layout: "en-US", system: .pc)
+        #expect(pc.typedLength(of: "a") == 1)
+        #expect(pc.typedLength(of: "😀") == 0)
+        #expect(pc.typedLength(of: "…") == 3)
+        #expect(german.typedLength(of: "é") == 1)
+        #expect(german.typedLength(of: "\n") == 1)
+    }
+
     @Test func legends() {
         #expect(german.legend(0x1C) == "z")
         #expect(american.legend(0x1C) == "y")

@@ -84,6 +84,8 @@ final class RemoteKeyboard {
         apply(modifiers.up(key, at: ProcessInfo.processInfo.systemUptime))
     }
 
+    func modifierCancelled(_ key: ModifierKeys.Key) { apply(modifiers.cancel(key)) }
+
     /// A key or a click used up the modifiers meant for one.
     func consumeModifiers() { apply(modifiers.consume()) }
 
@@ -134,9 +136,13 @@ final class RemoteKeyboard {
 
     /// Stops typing; what's down goes up.
     func cancelTyping() {
+        worker?.cancel()
+        worker = nil
         queue.removeAll()
         progress = nil
-        for usage in down.sorted(by: >) where !modifiers.active.usages.contains(usage) { emit(usage, false) }
+        // Modifiers too: one of theirs may have been in the queue.
+        _ = modifiers.releaseAll()
+        for usage in down.sorted(by: >) { emit(usage, false) }
     }
 
     private func note(_ missing: [Character]) {
@@ -186,8 +192,12 @@ final class RemoteKeyboard {
     /// releases a modifier by itself).
     func releaseAll() {
         cancelTyping()
-        _ = modifiers.releaseAll()
-        for usage in down.sorted(by: >) { emit(usage, false) }
+    }
+
+    func tearDown() {
+        isLive = false
+        send = { _ in }
+        onInput = {}
     }
 
     /// The session is gone; the JetKVM released the keys with it.

@@ -126,7 +126,8 @@ public struct SessionLayout: Equatable, Sendable {
         let gap = Self.gap
         guard deck.height >= Self.barHeight + gap else { return }
         controls = .row(CGRect(x: deck.minX, y: deck.minY + gap, width: deck.width, height: Self.barHeight - gap / 2))
-        var y = deck.minY + gap + Self.barHeight
+        // Escape is a key's width from Disconnect, not a slip away.
+        var y = deck.minY + gap + Self.barHeight + 6
         if hasKeys {
             let height = Self.keysHeight(deck.width, atMost: (deck.maxY - y) * 0.66)
             keys = CGRect(x: deck.minX, y: y, width: deck.width, height: height)
@@ -164,5 +165,5 @@ public struct SessionLayout: Equatable, Sendable {
     }
 
     /// Square keys, a lower function row.
-    private static func keysHeight(_ width: CGFloat, atMost limit: CGFloat) -> CGFloat { min(width / 15 * 5.7, limit) }
+    private static func keysHeight(_ width: CGFloat, atMost limit: CGFloat) -> CGFloat { min(width / 15 * 5.85, limit) }
 }

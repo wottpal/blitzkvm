@@ -120,7 +120,7 @@ struct AddComputerView: View {
 
     private func save(_ new: Device, password: String, trusted: Bool = true) {
         let device = model.computers.add(new, trusted: trusted)
-        if !password.isEmpty { Keychain.setPassword(password, account: device.credentialAccount) }
+        if !password.isEmpty { Keychain.setPassword(password, account: model.computers.account(of: device)) }
         dismiss()
         // Once the sheet is gone.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { model.open(device) }
@@ -157,7 +157,7 @@ struct AddComputerView: View {
                     } header: {
                         Text(addresses.count == 1 ? "Address" : "Addresses")
                     } footer: {
-                        if let known { Text("These are added to \(known), which is saved already. Its stored password is used with them too.") }
+                        if let known { Text("\(known) is saved already and gets these addresses. If any is new, enter the JetKVM's password again, so it isn't sent to an address you didn't check.") }
                     }
                 }
                 Section("Computer") {
@@ -264,15 +264,16 @@ struct EditComputerView: View {
         }
     }
 
-    private var hasPassword: Bool { !forget && Keychain.password(account: device.credentialAccount) != nil }
+    private var hasPassword: Bool { !forget && Keychain.password(account: model.computers.account(of: device)) != nil }
 
     private func save() {
         device.addresses = Device.parseAddresses(addresses)
         device.modifierProfile = system.rawValue
         device.name = device.name.trimmingCharacters(in: .whitespacesAndNewlines)
         if device.name.isEmpty { device.name = device.addresses[0] }
-        if forget { Keychain.deletePassword(account: device.credentialAccount) }
-        if !password.isEmpty { Keychain.setPassword(password, account: device.credentialAccount) }
+        let account = model.computers.account(of: device)
+        if forget { Keychain.deletePassword(account: account) }
+        if !password.isEmpty { Keychain.setPassword(password, account: account) }
         model.computers.save(device)
         dismiss()
     }
