@@ -254,6 +254,17 @@ public final class DeviceStore {
         }
     }
 
+    /// Changes the devices and saves them. When that fails, everything is as
+    /// it was, what this version can't show included.
+    public func commit(_ change: (DeviceStore) -> Void) throws {
+        let before = (devices, unknown, unreadable, sharedIDs)
+        change(self)
+        do { try save() } catch {
+            (devices, unknown, unreadable, sharedIDs) = before
+            throw error
+        }
+    }
+
     public func upsert(_ device: Device) {
         // What a newer version added to settings goes with them.
         if device.setup == nil { unknown[device.id]?[Device.CodingKeys.setup.rawValue] = nil }

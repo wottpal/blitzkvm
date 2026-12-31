@@ -81,9 +81,15 @@ final class Computers {
         known.addresses = new.addresses + known.addresses.filter { a in !new.addresses.contains { $0.lowercased() == a.lowercased() } }
         known.certificateSHA256 = known.certificateSHA256 ?? new.certificateSHA256
         known.deviceID = known.deviceID ?? new.deviceID
-        guard save(known) else { return nil }
-        if isNew || before != account(of: known) { Keychain.deletePassword(account: before) }
-        if !isNew, let password { Keychain.setPassword(password, account: account(of: known)) }
+        let after = account(of: known)
+        // The password is gone before the new address is there, and in its
+        // new place before the old one is given up.
+        if isNew { Keychain.deletePassword(account: before) } else if before != after, let password, !Keychain.setPassword(password, account: after) { return nil }
+        guard save(known) else {
+            if isNew, let password { Keychain.setPassword(password, account: before) } else if before != after { Keychain.deletePassword(account: after) }
+            return nil
+        }
+        if !isNew, before != after { Keychain.deletePassword(account: before) }
         return known
     }
 
@@ -100,32 +106,25 @@ final class Computers {
         // First the note that it isn't the other's password, then the ID.
         if devices.contains(where: { $0.id != id && $0.deviceID == deviceID }), !update(id, { $0.keepsOwnPassword = true }) { return }
         device.deviceID = deviceID
-        guard save(device) else { return }
         let after = account(of: device)
-        if before != after, let password {
-            Keychain.setPassword(password, account: after)
-            Keychain.deletePassword(account: before)
+        // Without its password in the new place, it stays as it is, and the
+        // next connection tries again.
+        if before != after, let password, !Keychain.setPassword(password, account: after) { return }
+        guard save(device) else {
+            if before != after { Keychain.deletePassword(account: after) }
+            return
         }
+        if before != after { Keychain.deletePassword(account: before) }
     }
 
     /// False when it couldn't be written: then all stays as it was.
     @discardableResult
-    func save(_ device: Device) -> Bool {
-        let old = store.device(id: device.id)
-        store.upsert(device)
-        if write() { return true }
-        if let old { store.upsert(old) } else { store.remove(id: device.id) }
-        return false
-    }
+    func save(_ device: Device) -> Bool { commit { $0.upsert(device) } }
 
     @discardableResult
     func remove(_ device: Device) -> Bool {
         let account = account(of: device)
-        store.remove(id: device.id)
-        guard write() else {
-            store.load()
-            return false
-        }
+        guard commit({ $0.remove(id: device.id) }) else { return false }
         if !store.uses(credentialAccount: account) || account == device.id { Keychain.deletePassword(account: account) }
         try? FileManager.default.removeItem(at: pictureURL(device.id))
         pictures[device.id] = nil
@@ -135,8 +134,8 @@ final class Computers {
         return true
     }
 
-    private func write() -> Bool {
-        do { try store.save() } catch {
+    private func commit(_ change: (DeviceStore) -> Void) -> Bool {
+        do { try store.commit(change) } catch {
             AppLog.log("devices.json: \(error.localizedDescription)")
             return false
         }

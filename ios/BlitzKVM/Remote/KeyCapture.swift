@@ -23,9 +23,9 @@ final class KeyCapture: UITextView, UITextViewDelegate {
     private static let padding = String(repeating: " ", count: 120)
 
     private var sent = padding
-    /// What each character of `sent` was on the remote: this many. The
-    /// padding stands for text that's there anyway.
-    private var lengths = Array(repeating: 1, count: padding.count)
+    /// How many characters each one typed here became on the remote, also of
+    /// those `sent` has forgotten. What's before them was there anyway.
+    private var typed: [Int] = []
     private var pressed: Set<UInt8> = []
     private var refill: DispatchWorkItem?
     private let noKeyboard = UIView()
@@ -76,26 +76,24 @@ final class KeyCapture: UITextView, UITextViewDelegate {
         onComposing(nil)
         let now = text ?? ""
         var edit = TextEdit(from: sent, to: now)
-        let deleted = min(edit.deletions, lengths.count)
-        edit.deletions = lengths.suffix(deleted).reduce(0, +)
-        lengths.removeLast(deleted)
-        lengths += edit.insertion.map(typedLength)
+        let own = min(edit.deletions, typed.count)
+        edit.deletions += typed.suffix(own).reduce(-own, +)
+        typed.removeLast(own)
+        typed += edit.insertion.map(typedLength)
+        if typed.count > 20_000 { typed.removeFirst(10_000) }
         sent = now
         if !edit.isEmpty { onEdit(edit) }
         scheduleRefill()
     }
 
     /// Starts over with only the padding once typing pauses, or when little
-    /// of it is left, and still knows what its last characters are on the
-    /// remote. Not while something is composed or dictated: that
+    /// of it is left. Not while something is composed or dictated: that
     /// would end it.
     private func scheduleRefill() {
         refill?.cancel()
         let urgent = sent.count < 24
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.markedTextRange == nil, self.textInputMode?.primaryLanguage != "dictation", self.sent != Self.padding else { return }
-            let last = self.lengths.suffix(60)
-            self.lengths = Array(repeating: 1, count: Self.padding.count - last.count) + last
             self.sent = Self.padding
             self.text = Self.padding
         }

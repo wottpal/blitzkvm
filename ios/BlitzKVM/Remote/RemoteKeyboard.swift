@@ -24,6 +24,9 @@ final class RemoteKeyboard {
 
     /// Keys down on the remote, by their HID usage.
     @ObservationIgnored private var down: Set<UInt8> = []
+    /// Keys under a finger that came down in this session: lifting one from
+    /// before means nothing here.
+    @ObservationIgnored private var fingers: Set<UInt8> = []
     @ObservationIgnored private var queue: [Step] = []
     @ObservationIgnored private var worker: Task<Void, Never>?
     @ObservationIgnored private var clearNote: Task<Void, Never>?
@@ -51,11 +54,12 @@ final class RemoteKeyboard {
         guard isLive, usage != 0 else { return }
         onInput()
         modifiers.use()
+        fingers.insert(usage)
         enqueue([.key(usage, true)])
     }
 
     func release(_ usage: UInt8) {
-        guard isLive, usage != 0 else { return }
+        guard isLive, fingers.remove(usage) != nil else { return }
         enqueue([.key(usage, false)])
         consumeModifiers()
     }
@@ -96,9 +100,12 @@ final class RemoteKeyboard {
 
     // MARK: Text
 
-    /// Types `text` with the remote's layout.
-    func type(_ text: String) {
-        guard isLive, !text.isEmpty else { return }
+    /// Types `text` with the remote's layout. False when there is no
+    /// session to type it in.
+    @discardableResult
+    func type(_ text: String) -> Bool {
+        guard isLive else { return false }
+        guard !text.isEmpty else { return true }
         onInput()
         var steps: [Step] = [], missing: [Character] = [], count = 0
         // A modifier that's on goes with the first character only.
@@ -126,6 +133,7 @@ final class RemoteKeyboard {
         // Only what takes longer than a moment shows its progress.
         if count > 60 || progress != nil { progress = (progress?.typed ?? 0, (progress?.total ?? 0) + count) }
         enqueue(steps)
+        return true
     }
 
     /// The characters the remote's layout has no keys for.
@@ -213,6 +221,7 @@ final class RemoteKeyboard {
         queue.removeAll()
         progress = nil
         down.removeAll()
+        fingers.removeAll()
         _ = modifiers.releaseAll()
     }
 }

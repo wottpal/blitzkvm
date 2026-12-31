@@ -105,9 +105,7 @@ final class RemotePointer {
             // only after the space has begun to change.
             if begins || typing && filledForTyping, v.fillScale > v.fitScale * 1.2 {
                 filledForTyping = true
-                // The compose line takes space, not size: what's answered
-                // there is read above it.
-                v.focus(on: remotePoint, scale: max(v.fillScale, typingScale ?? min(v.fitScale * 2.65, 0.75)))
+                v.focus(on: remotePoint, scale: typingScale ?? max(v.fillScale, readingScale(v)))
             } else if ends {
                 v.showAll()
             }
@@ -128,6 +126,13 @@ final class RemotePointer {
 
     /// Text of the usual size on a computer about as large as a caption.
     private var readableScale: CGFloat { max(viewport.fitScale * 1.8, 0.62) }
+
+    /// Text as large as leaves a window's width and a good half of the
+    /// desktop's height in view: with the compose line open too, what's
+    /// answered there can be read above it.
+    private func readingScale(_ v: Viewport) -> CGFloat {
+        min(v.fitScale * 2.65, 0.75, v.frame.height / max(v.content.height * 0.62, 1))
+    }
 
     private func animate(_ animated: Bool, _ change: (inout Viewport) -> Void) {
         let from = shownRect

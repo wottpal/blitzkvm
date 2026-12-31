@@ -146,6 +146,13 @@ final class RemotePointerTests: XCTestCase {
     }
 
     /// Someone who wants larger text while typing gets it the next time too.
+    func testASmallerZoomForTypingIsRememberedToo() {
+        let p = pointer()
+        p.typingScale = 0.33
+        p.setStage(CGRect(x: 0, y: 0, width: 400, height: 420), typing: true, animated: false)
+        XCTAssertEqual(p.viewport.scale, 0.33, accuracy: 0.001)
+    }
+
     func testTheZoomForTypingIsRemembered() {
         let p = pointer(), up = CGRect(x: 0, y: 0, width: 400, height: 420), down = CGRect(x: 0, y: 0, width: 400, height: 225)
         var saved: CGFloat = 0
@@ -283,6 +290,26 @@ final class RemoteKeyboardTests: XCTestCase {
         XCTAssertEqual(wire.keys, ["+E3", "+04", "-E3", "+05", "-04", "-05"])
     }
 
+    /// A key from the last session, lifted in this one, takes nothing along.
+    func testAKeyHeldOverAReconnectIsForgotten() {
+        let k = keyboard()
+        k.press(0x04)
+        k.isLive = false
+        k.isLive = true
+        wire.frames = []
+        k.modifierDown(.command); k.modifierUp(.command)
+        k.release(0x04)
+        k.press(0x05); k.release(0x05)
+        XCTAssertEqual(wire.keys, ["+E3", "+05", "-05", "-E3"])
+    }
+
+    func testTypingSaysWhetherItGoesAnywhere() {
+        let k = keyboard()
+        XCTAssertTrue(k.type("a"))
+        k.isLive = false
+        XCTAssertFalse(k.type("a"))
+    }
+
     func testFindsWhatCantBeTyped() {
         XCTAssertEqual(keyboard().missing(in: "ls 😀 → 😀"), ["😀", "→"])
         XCTAssertTrue(keyboard().missing(in: "Grüße: ls -la | wc\n").isEmpty)
@@ -362,12 +389,15 @@ final class KeyCaptureTests: XCTestCase {
         var deleted = 0
         c.onEdit = { deleted += $0.deletions }
         c.typedLength = { $0 == "😀" ? 0 : 1 }
-        c.insertText("a😀")
+        c.insertText("a😀" + String(repeating: "b", count: 100))
         try? await Task.sleep(for: .seconds(1.8))
+        for _ in 0..<101 { c.deleteBackward() }
+        XCTAssertEqual(deleted, 100)
         c.deleteBackward()
-        XCTAssertEqual(deleted, 0)
+        XCTAssertEqual(deleted, 101)
+        // What was there before.
         c.deleteBackward()
-        XCTAssertEqual(deleted, 1)
+        XCTAssertEqual(deleted, 102)
     }
 
     func testComposedTextWaitsUntilItsFinal() {
@@ -522,8 +552,16 @@ final class ComputersTests: XCTestCase {
         XCTAssertFalse(c.save(Device(id: d.id, name: "Renamed", addresses: ["b"])))
         XCTAssertNil(c.add(Device(name: "New", addresses: ["n"]), trusted: true))
         XCTAssertFalse(c.remove(d))
+        // Not even readable at that moment.
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: folder.path)
+        XCTAssertFalse(c.remove(d))
         XCTAssertEqual(c.devices.map(\.name), ["Mac"])
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        // Nor does the next save that works lose anything.
+        let next = Device(name: "Next", addresses: ["n"])
+        XCTAssertTrue(c.save(next))
+        XCTAssertEqual(Set(Computers(folder: folder).devices.map(\.name)), ["Mac", "Next"])
+        XCTAssertTrue(c.remove(next))
         XCTAssertTrue(c.update(d.id) { $0.originalEDID = "00" })
         XCTAssertEqual(Computers(folder: folder).preferences[d.id]?.originalEDID, "00")
         XCTAssertEqual(Computers(folder: folder).devices.map(\.name), ["Mac"])

@@ -45,7 +45,10 @@ final class RemoteSession: Identifiable {
     @ObservationIgnored private var address: String
     @ObservationIgnored private var chosenLayout: String?
     @ObservationIgnored private var password: String?
+    /// Just typed, for the address that asked for it: not kept yet, and not
+    /// for another address.
     @ObservationIgnored private var unverifiedPassword: String?
+    @ObservationIgnored private var passwordAddress: String?
     @ObservationIgnored private var roaming: AddressRoaming
     @ObservationIgnored private var probe: Task<Void, Never>?
     @ObservationIgnored private var timer: Timer?
@@ -119,7 +122,13 @@ final class RemoteSession: Identifiable {
         bridge.onStats = { [weak self] in self?.update(stats: $0) }
         bridge.onRestart = { [weak self] in
             decoder.reset()
-            self?.setLive(false)
+            guard let self, !self.ended else { return }
+            // The new engine connects by itself; until then there is no
+            // session, for the views neither.
+            self.setLive(false)
+            if self.isConnected { self.audio.streamEnded() }
+            self.snapshot = SessionSnapshot(Phase: "reconnecting", Status: "")
+            self.tick()
         }
         bridge.onCommandFailed = { [weak self] id, error in
             guard let self, id == self.connectID else { return }
@@ -204,6 +213,7 @@ final class RemoteSession: Identifiable {
         replaced = snapshot.ConnectedAt ?? 0
         snapshot = SessionSnapshot(Phase: "connecting", Status: "")
         decoder.reset()
+        if passwordAddress != address { unverifiedPassword = nil }
         let certificate = device.certificateSHA256 ?? (met?.address == address ? met?.certificate : nil)
         connectID = engine.connect(baseURL: address, password: unverifiedPassword ?? password, deviceID: device.deviceID, certSHA256: certificate,
                                    autoQuality: device.adaptiveQuality, qualityLevel: device.qualityLevel, clientRefresh: true,
@@ -267,12 +277,12 @@ final class RemoteSession: Identifiable {
             while !Task.isCancelled {
                 let state = try? await call("getApprovalsState", as: DeviceApprovals.self)
                 guard !Task.isCancelled, !ended, isConnected, snapshot.ConnectedAt == session else { return }
+                // Unsure is no: it's asked again.
                 computers.update(device.id) {
                     $0.brokerID = state?.enabled == true ? state?.broker.id : nil
                     $0.targetID = state?.enabled == true ? state?.target : nil
                 }
-                guard let state, state.enabled else { return }
-                try? await Task.sleep(for: .seconds(15))
+                try? await Task.sleep(for: .seconds(state?.enabled == true ? 15 : 60))
             }
         }
     }
@@ -301,6 +311,7 @@ final class RemoteSession: Identifiable {
 
     func submit(password: String) {
         unverifiedPassword = password
+        passwordAddress = address
         needsPassword = false
         // A second wrong one is news again.
         snapshot = SessionSnapshot(Phase: "connecting", Status: "")

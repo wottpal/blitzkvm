@@ -52,7 +52,7 @@ struct KeyRow: View {
     private var more: some View {
         HStack(spacing: 5) {
             GeometryReader { proxy in
-                let gap: CGFloat = 5, count = max(Int((proxy.size.width + gap) / (45 + gap)), 1)
+                let gap: CGFloat = 5, count = max(Int((proxy.size.width + gap) / (42 + gap)), 1)
                 let pages = stride(from: 0, to: Self.extras.count, by: count).map { Array(Self.extras[$0..<min($0 + count, Self.extras.count)]) }
                 ScrollView(.horizontal) {
                     HStack(spacing: 0) {
@@ -65,6 +65,7 @@ struct KeyRow: View {
                             .frame(width: proxy.size.width)
                         }
                     }
+                    .scrollTargetLayout()
                 }
                 .scrollTargetBehavior(.paging)
                 .scrollPosition(id: $page)
@@ -74,11 +75,13 @@ struct KeyRow: View {
             Button {
                 withAnimation(.spring(response: 0.35, dampingFraction: 1)) { page = isLastPage ? 0 : (page ?? 0) + 1 }
             } label: {
-                Image(systemName: isLastPage ? "chevron.left.to.line" : "chevron.right")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.8))
-                    .frame(width: 30)
+                // As on a laptop: the key that gives the row its other keys.
+                Text("fn")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle((page ?? 0) > 0 ? .black : .white)
+                    .frame(width: 40)
                     .frame(maxHeight: .infinity)
+                    .background((page ?? 0) > 0 ? .white : .white.opacity(0.17), in: .rect(cornerRadius: 8, style: .continuous))
                     .contentShape(.rect)
             }
             .buttonStyle(PressedStyle())
@@ -93,8 +96,9 @@ struct KeyRow: View {
     private func extra(_ key: (usage: UInt8, label: String, spoken: String)) -> some View {
         Button { session.keyboard.tap(key.usage) } label: {
             Text(key.label)
-                .font(.system(size: 14, weight: .medium))
+                .font(.system(size: 13, weight: .medium))
                 .lineLimit(1)
+                .minimumScaleFactor(0.8)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(.white.opacity(0.1), in: .rect(cornerRadius: 8, style: .continuous))
                 .contentShape(.rect)
@@ -105,7 +109,7 @@ struct KeyRow: View {
 
     private static let extras: [(usage: UInt8, label: String, spoken: String)] =
         [(HID.delete, "del", "Forward Delete"), (HID.home, "home", "Home"), (HID.end, "end", "End"),
-         (HID.pageUp, "pg up", "Page Up"), (HID.pageDown, "pg dn", "Page Down")]
+         (HID.pageUp, "pgup", "Page Up"), (HID.pageDown, "pgdn", "Page Down")]
         + (1...12).map { (HID.function($0), "F\($0)", "F\($0)") } + [(HID.insert, "ins", "Insert")]
 
     private var tools: some View {
@@ -187,8 +191,7 @@ struct ComposeLine: View {
 
     /// The draft goes only once it's on its way.
     private func finish(andReturn: Bool) {
-        guard session.isConnected else { return }
-        session.keyboard.type(text)
+        guard session.keyboard.type(text) else { return }
         if andReturn { session.keyboard.tap(HID.returnKey) }
         text = ""
     }

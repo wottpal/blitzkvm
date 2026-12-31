@@ -129,7 +129,7 @@ public struct SessionLayout: Equatable, Sendable {
         // Escape is a key's width from Disconnect, not a slip away.
         var y = deck.minY + gap + Self.barHeight + 6
         if hasKeys {
-            let height = Self.keysHeight(deck.width, atMost: (deck.maxY - y) * 0.66)
+            let height = Self.keysHeight(deck.width, atMost: (deck.maxY - y) * 0.72)
             keys = CGRect(x: deck.minX, y: y, width: deck.width, height: height)
             y += height + gap
         }

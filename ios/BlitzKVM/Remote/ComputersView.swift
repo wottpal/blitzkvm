@@ -96,10 +96,13 @@ private struct ComputerCard: View {
 
     private func picture(dimmed: Bool) -> some View {
         Rectangle().fill(Color(.secondarySystemFill))
-            .aspectRatio(16 / 10, contentMode: .fit)
+            .aspectRatio(16 / 9, contentMode: .fit)
             .overlay {
                 if let image = model.computers.pictures[device.id] {
-                    Image(uiImage: image).resizable().aspectRatio(contentMode: .fill)
+                    // The whole screen, whatever its shape.
+                    Image(uiImage: image).resizable().aspectRatio(contentMode: .fit)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(.black)
                         .saturation(dimmed ? 0 : 1)
                         .opacity(dimmed ? 0.45 : 1)
                 } else {
@@ -114,7 +117,7 @@ private struct ComputerCard: View {
             .overlay(alignment: .bottomTrailing) {
                 if let date = model.computers.preferences[device.id]?.lastPicture, model.computers.pictures[device.id] != nil {
                     // An old picture must not pass for a live one.
-                    Text(date, format: .relative(presentation: .numeric, unitsStyle: .abbreviated))
+                    Text("Seen \(date, format: .relative(presentation: .numeric, unitsStyle: .abbreviated))")
                         .font(.caption2.weight(.medium)).foregroundStyle(.white)
                         .padding(.horizontal, 8).padding(.vertical, 4)
                         .background(.black.opacity(0.6), in: .capsule)

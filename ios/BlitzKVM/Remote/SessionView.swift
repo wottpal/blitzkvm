@@ -19,6 +19,7 @@ struct SessionView: View {
     @State private var keyboardHeight: CGFloat = 0
     @State private var composeHeight: CGFloat = 0
     @State private var askPower: RemoteSession.Power?
+    @State private var askDiscard = false
     @State private var password = ""
     /// The picture was used as a trackpad: no need to say it is one.
     @AppStorage("knowsPictureTrackpad") private var knowsTrackpad = false
@@ -93,6 +94,9 @@ struct SessionView: View {
         } message: {
             Text(session.wrongPassword ? "That password wasn't right. It's the JetKVM's own, not the computer's." : "The JetKVM's own password, not the computer's. It stays in this iPhone's keychain.")
         }
+        .confirmationDialog("Disconnect and discard what you wrote?", isPresented: $askDiscard, titleVisibility: .visible) {
+            Button("Disconnect", role: .destructive, action: close)
+        }
         .confirmationDialog(powerTitle, isPresented: Binding(get: { askPower != nil }, set: { if !$0 { askPower = nil } }), titleVisibility: .visible, presenting: askPower) { action in
             Button(powerButton(action), role: action == .press ? nil : .destructive) { session.power(action) }
         } message: { action in
@@ -158,7 +162,7 @@ struct SessionView: View {
             if showsKeyRow(size), safe.top >= 44, size.height > size.width { 
                 // A zoomed picture ends below the camera, not around it.
                 Rectangle().fill(.black).frame(width: size.width, height: safe.top)
-                NameTag(session: session).place(CGRect(x: 0, y: 0, width: size.width / 2 - 66, height: safe.top))
+                TypingHeader(session: session, close: { if draft.isEmpty { close() } else { askDiscard = true } }).place(CGRect(x: 0, y: 0, width: size.width / 2 - 66, height: safe.top))
             }
 
             switch layout.controls {
@@ -241,7 +245,7 @@ struct SessionView: View {
             if !vertical, explains(layout, size) { PictureHint(session: session, vertical: false, known: $knowsTrackpad) }
             Group {
                 ZoomButton(session: session)
-                ShortcutsMenu(session: session) { ControlFace(symbol: "command") }
+                ShortcutsMenu(session: session) { ShortcutsFace() }
                 ControlButton(symbol: keyboardSymbol(layout), label: keyboardLabel(layout), isOn: keyboardShown && !layout.isLaptop) {
                     toggleKeyboard(laptop: layout.isLaptop)
                 }
@@ -343,6 +347,21 @@ struct ControlFace: View {
     }
 }
 
+/// The modifier's sign, and that it opens a menu: the plain sign is on the
+/// key.
+private struct ShortcutsFace: View {
+    var body: some View {
+        HStack(spacing: 2) {
+            Image(systemName: "command").font(.system(size: 15, weight: .medium))
+            Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(.white.opacity(0.7))
+        }
+        .foregroundStyle(.white)
+        .frame(width: 44, height: 44)
+        .background(.white.opacity(0.1), in: .circle)
+        .contentShape(.circle)
+    }
+}
+
 private struct ControlButton: View {
     let symbol: String
     let label: String
@@ -402,23 +421,36 @@ private struct SessionTitle: View {
     }
 }
 
-/// While typing, the session's title is under the keyboard: whose keys
-/// these are stands beside the camera then, where the clock used to be.
-private struct NameTag: View {
+/// While typing, the session's controls are under the keyboard: whose keys
+/// these are and the way out stand beside the camera then, where the clock
+/// used to be.
+private struct TypingHeader: View {
     let session: RemoteSession
+    let close: () -> Void
 
     var body: some View {
-        HStack(spacing: 6) {
-            Circle().fill(session.isConnected ? Color.green : .orange).frame(width: 7, height: 7)
-            Text(session.device.name).font(.footnote.weight(.semibold)).lineLimit(1)
+        HStack(spacing: 0) {
+            Button(action: close) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .bold))
+                    .frame(width: 28, height: 28)
+                    .background(.white.opacity(0.16), in: .circle)
+                    .frame(width: 44, height: 44)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(PressedStyle())
+            .accessibilityLabel("Disconnect")
+            HStack(spacing: 5) {
+                Circle().fill(session.isConnected ? Color.green : .orange).frame(width: 7, height: 7)
+                Text(session.device.name).font(.footnote.weight(.semibold)).lineLimit(1)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(session.device.name), \(session.isConnected ? "connected" : "not connected")")
         }
-        .padding(.leading, 26)
+        .padding(.leading, 10)
         .padding(.top, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(session.device.name), \(session.isConnected ? "connected" : "not connected")")
-        .allowsHitTesting(false)
     }
 }
 
@@ -432,10 +464,15 @@ private struct PictureHint: View {
     var body: some View {
         Group {
             if vertical {
-                VStack(spacing: 8) {
-                    Image(systemName: GestureHint.move.symbol).font(.title3)
-                    Text("Slide on the picture to move, tap to click").font(.caption2.weight(.medium)).multilineTextAlignment(.center).minimumScaleFactor(0.8)
+                VStack(spacing: 14) {
+                    ForEach([(GestureHint.move.symbol, "Slide to\nmove"), (GestureHint.tap.symbol, "Tap to\nclick")], id: \.0) { symbol, text in
+                        VStack(spacing: 4) {
+                            Image(systemName: symbol).font(.body)
+                            Text(text).font(.caption2.weight(.medium)).multilineTextAlignment(.center)
+                        }
+                    }
                 }
+                .accessibilityElement(children: .combine)
                 .frame(maxHeight: .infinity, alignment: .bottom)
             } else {
                 Label("Slide on the picture to move, tap to click", systemImage: GestureHint.move.symbol)

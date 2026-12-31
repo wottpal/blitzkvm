@@ -187,6 +187,15 @@ private struct Hand {
         #expect(h.actions.isEmpty)
     }
 
+    /// One of three slides and lifts first, the others rest: no tap.
+    @Test func aFingerThatSlidAwayFirstIsNoTap() {
+        var h = Hand(.trackpad)
+        for i in 0..<3 { h.down(i, p(CGFloat(i) * 60, 300), Double(i) * 0.01) }
+        h.move([2: p(144, 300)], 0.1)
+        for i in [2, 1, 0] { h.up(i, p(i == 2 ? 144 : CGFloat(i) * 60, 300), 0.15) }
+        #expect(h.actions.isEmpty)
+    }
+
     /// Lifted at once, one finger still sliding: no tap either.
     @Test(arguments: [2, 3]) func aFingerThatSlidesOnIsNoTap(count: Int) {
         var h = Hand(.trackpad)
