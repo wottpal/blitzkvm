@@ -108,3 +108,24 @@ struct RequestOutcome {
 extension OpenRequest {
     var isPending: Bool { state == "pending" }
 }
+
+/// Where the unlock this iPhone asked for stands, under the computers.
+enum UnlockNote {
+    /// `request` is nil until the computer raises one (it doesn't when its
+    /// screen isn't locked).
+    static func text(_ request: OpenRequest?, sent: SentDecision?, target: String) -> String {
+        guard let request else { return "Asked \(target) to unlock. If its screen is locked, a request comes up to approve." }
+        switch (request.state, sent) {
+        case ("pending", .approved?), ("approved", _):
+            return request.presumed ? "Approved. \(target) didn't say whether it unlocked." : "Approved. The JetKVM unlocks \(target)…"
+        case ("pending", .denied?), ("denied", _): return "Denied: \(target) stays locked."
+        case ("pending", _): return "\(target) is locked. Approve its request to unlock it."
+        case ("done", _): return "\(target) is unlocked."
+        case ("failed", _):
+            let note = request.note.flatMap { $0.isEmpty ? nil : $0 }
+            return "\(target) didn't unlock" + (note.map { ": \($0)" } ?? ".")
+        case ("expired", _): return "The request to unlock \(target) expired."
+        default: return "The request to unlock \(target) was withdrawn."
+        }
+    }
+}

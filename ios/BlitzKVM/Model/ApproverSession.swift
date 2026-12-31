@@ -242,6 +242,15 @@ final class ApproverSession {
         }
     }
 
+    /// The unlock request a computer raised for this iPhone since `asked`,
+    /// open or ended.
+    func unlockRequest(brokerID: String, target: String, since asked: Date) -> OpenRequest? {
+        (center.requests + center.history).filter {
+            $0.brokerID == brokerID && $0.ask.kind == Kind.unlock && $0.ask.target == target
+                && $0.ask.requestedBy == keys.id && $0.received >= asked
+        }.max { $0.received < $1.received }
+    }
+
     /// Denies with the transport key: no Face ID needed to say no.
     func deny(_ r: OpenRequest) async throws {
         try await deliver(r, as: .denied) { try self.center.deny(r) }

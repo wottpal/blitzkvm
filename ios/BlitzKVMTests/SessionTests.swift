@@ -37,6 +37,32 @@ final class SessionTests: XCTestCase {
         XCTAssertEqual(session.center.requests.count, 1)
     }
 
+    /// Unlock, approve, unlocked: the note and the review's polling follow
+    /// the request until the JetKVM said how it ended.
+    func testAnUnlockIsFollowedToItsEnd() throws {
+        let f = try Fixture()
+        let session = try pairedSession(f)
+        let target = f.targetKey.id, asked = Date()
+        func request() -> OpenRequest? { session.unlockRequest(brokerID: f.brokerID, target: target, since: asked) }
+        func note(_ sent: SentDecision? = nil) -> String { UnlockNote.text(request(), sent: sent, target: "Mac mini") }
+        func receive(_ state: String, note: String = "") throws {
+            let id = try XCTUnwrap(request()?.id)
+            session.center.receive(box: try f.box(["op": "status", "id": id, "state": state, "by": f.phone.id, "note": note]), from: f.brokerID)
+        }
+        XCTAssertTrue(note().hasPrefix("Asked Mac mini"))
+        session.center.receive(box: try f.requestBox(f.ask(kind: Kind.unlock, title: "Unlock Mac mini", secret: SecretKind.mac)), from: f.brokerID)
+        XCTAssertEqual(note(), "Mac mini is locked. Approve its request to unlock it.")
+        XCTAssertEqual(note(.approved(grant: false)), "Approved. The JetKVM unlocks Mac mini…")
+        try receive("approved")
+        XCTAssertEqual(note(), "Approved. The JetKVM unlocks Mac mini…")
+        XCTAssertEqual(request()?.awaitsBroker, true, "polling goes on: \"done\" comes without a push")
+        try receive("done", note: "unlocked")
+        XCTAssertEqual(note(), "Mac mini is unlocked.")
+        XCTAssertEqual(request()?.awaitsBroker, false)
+        // An unlock asked for later isn't this one.
+        XCTAssertNil(session.unlockRequest(brokerID: f.brokerID, target: target, since: Date()))
+    }
+
     func testNotificationRequestKeyWins() throws {
         let f = try Fixture()
         let session = try pairedSession(f)

@@ -65,7 +65,15 @@ public struct OpenRequest: Identifiable, Hashable, Sendable {
     public var state = "pending"
     public var by: String?
     public var note: String?
+    /// This device ended it by its own clock, without the broker's word:
+    /// what the broker says later replaces it.
+    public internal(set) var presumed = false
     public var ask: Ask { verified.ask }
+    /// The broker has more to say about it: nobody answered yet, the
+    /// JetKVM still answers the prompt, or its end is this device's guess.
+    public var awaitsBroker: Bool {
+        state == "pending" || presumed || (state == "approved" && Kind.isTyping(ask.kind))
+    }
 
     public init(brokerID: String, verified: VerifiedRequest, received: Date, state: String = "pending",
                 by: String? = nil, note: String? = nil) {
@@ -257,24 +265,39 @@ public final class ApprovalCenter: ObservableObject {
 
     func status(id: String, state: String, by: String?, note: String?, brokerID: String? = nil) {
         guard let i = requests.firstIndex(where: { $0.id == id && (brokerID == nil || $0.brokerID == brokerID) }) else {
-            // The broker corrects an end it reported too early: the remote
-            // computer didn't take the decision after all.
-            if state == "failed", let h = history.firstIndex(where: { $0.id == id && (brokerID == nil || $0.brokerID == brokerID) }),
-               history[h].state == "done" {
-                history[h].state = state
-                history[h].note = note
-                onStatus?(history[h])
-            }
+            correct(id: id, state: state, by: by, note: note, brokerID: brokerID)
             return
         }
         requests[i].state = state
         requests[i].by = by ?? requests[i].by
         requests[i].note = note
         if state == "approved", Kind.isTyping(requests[i].ask.kind) { return } // the screen steps follow
-        let r = requests.remove(at: i)
+        end(i, presumed: false)
+    }
+
+    private func end(_ i: Int, presumed: Bool) {
+        var r = requests.remove(at: i)
+        r.presumed = presumed
         history.insert(r, at: 0)
         if history.count > 30 { history.removeLast() }
         onStatus?(r)
+    }
+
+    /// The broker's word on a request that ended here: it replaces an end
+    /// this device presumed, and corrects a "done" the broker reported too
+    /// early (the remote computer didn't take the decision after all).
+    private func correct(id: String, state: String, by: String?, note: String?, brokerID: String?) {
+        guard let h = history.firstIndex(where: { $0.id == id && (brokerID == nil || $0.brokerID == brokerID) }),
+              history[h].presumed || (state == "failed" && history[h].state == "done") else { return }
+        var r = history[h]
+        let news = r.state != state
+        r.state = state
+        r.by = by ?? r.by
+        r.note = note
+        let more = state == "approved" && Kind.isTyping(r.ask.kind) // the screen steps follow
+        r.presumed = more
+        history[h] = r
+        if news, !more { onStatus?(r) }
     }
 
     /// An enrollment is offered only when its MAC checks out under a token
@@ -292,10 +315,21 @@ public final class ApprovalCenter: ObservableObject {
         enrollments.append(Enrollment(brokerID: brokerID, approver: e.approver))
     }
 
-    /// Drops requests whose time ran out.
+    /// How long after its ask's expiry an approved request may still hear
+    /// how it ended: the broker gives the screen steps a minute from the
+    /// approval, and an iPhone fetches every few seconds.
+    static let outcomeWait: Int64 = 90
+
+    /// Ends requests whose time ran out, until the broker says otherwise.
+    /// One that was approved didn't expire: it waits for its outcome, and
+    /// without one it stays approved.
     public func expire() {
         let t = now()
-        for r in requests where r.ask.expires <= t { status(id: r.id, state: "expired", by: nil, note: nil) }
+        for r in requests where r.ask.expires + (r.state == "approved" ? Self.outcomeWait : 0) <= t {
+            guard let i = requests.firstIndex(where: { $0.id == r.id }) else { continue }
+            if r.state != "approved" { requests[i].state = "expired" }
+            end(i, presumed: true)
+        }
     }
 
     // MARK: Outgoing
