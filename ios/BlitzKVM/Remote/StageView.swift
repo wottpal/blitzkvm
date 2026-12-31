@@ -64,8 +64,8 @@ final class StageView: UIView {
         draw()
     }
 
-    func setStage(_ frame: CGRect, animated: Bool) {
-        pointer.setStage(frame, animated: animated)
+    func setStage(_ frame: CGRect, typing: Bool, animated: Bool) {
+        pointer.setStage(frame, typing: typing, animated: animated)
         touches.frame = frame
     }
 
@@ -228,12 +228,14 @@ struct Stage: UIViewRepresentable {
     let view: StageView
     let frame: CGRect
     let mode: PointerMode
+    /// iOS's keyboard is up.
+    let typing: Bool
 
     func makeUIView(context: Context) -> StageView { view }
 
     func updateUIView(_ view: StageView, context: Context) {
         view.mode = mode
-        view.setStage(frame, animated: view.window != nil)
+        view.setStage(frame, typing: typing, animated: view.window != nil)
     }
 }
 

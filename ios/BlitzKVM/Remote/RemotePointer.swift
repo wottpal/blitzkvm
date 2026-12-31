@@ -76,13 +76,29 @@ final class RemotePointer {
         changed(moving: false)
     }
 
-    func setStage(_ frame: CGRect, animated: Bool) {
-        guard frame != viewport.frame, frame.width > 0, frame.height > 0 else { return }
-        animate(animated && viewport.frame != .zero) { $0.setFrame(frame, keeping: remotePoint) }
+    /// The picture's place. While `typing`, a picture that was whole fills
+    /// it around the pointer, where the text goes: whole again afterwards,
+    /// unless the fingers zoomed meanwhile.
+    func setStage(_ frame: CGRect, typing: Bool, animated: Bool) {
+        guard frame != viewport.frame || typing != isTyping, frame.width > 0, frame.height > 0 else { return }
+        let begins = typing && !isTyping && viewport.isFit, ends = !typing && filledForTyping
+        isTyping = typing
+        if ends { filledForTyping = false }
+        animate(animated && viewport.frame != .zero) { v in
+            v.setFrame(frame, keeping: remotePoint)
+            if begins, v.fillScale > v.fitScale * 1.2 {
+                filledForTyping = true
+                v.setScale(v.fillScale, at: v.view(remotePoint))
+                v.reveal(remotePoint, margin: min(frame.width, frame.height) * 0.45)
+            } else if ends {
+                v.showAll()
+            }
+        }
     }
 
     /// Between the whole screen and one where text can be read.
     func toggleZoom() {
+        filledForTyping = false
         animate(true) { v in
             if v.isFit {
                 v.setScale(readableScale, at: v.view(remotePoint))
@@ -191,6 +207,7 @@ final class RemotePointer {
             scroll(travel)
         case .zoom(let factor, let point):
             let wasFit = viewport.isFit
+            filledForTyping = false
             viewport.zoom(by: factor, at: onPicture ? point : pointerInView, rubber: true)
             if viewport.isFit != wasFit, viewport.isFit { haptics.tick() }
             changed(moving: true)
@@ -215,6 +232,8 @@ final class RemotePointer {
         if case .scroll = event {} else { isScrolling = false }
     }
 
+    private var isTyping = false
+    private var filledForTyping = false
     private var lastWasPlaced = false
     private var wasZoomed = false
     private var isScrolling = false
@@ -310,8 +329,9 @@ final class RemotePointer {
 
     private func scroll(_ travel: CGSize) {
         guard isLive else { return }
-        // The picture follows the fingers, as on the iPhone.
-        let sign: Double = naturalScrolling ? 1 : -1
+        // The picture follows the fingers, as on the iPhone. A stroke on a
+        // phone is short: it counts for more than on a Mac's trackpad.
+        let sign: Double = naturalScrolling ? 1.6 : -1.6
         let notches = scroll.add(deltaX: -Double(travel.width) * sign, deltaY: Double(travel.height) * sign, precise: true, at: CACurrentMediaTime())
         guard notches.x != 0 || notches.y != 0 else { return }
         onInput()

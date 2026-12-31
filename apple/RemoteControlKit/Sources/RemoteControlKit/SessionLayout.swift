@@ -101,7 +101,7 @@ public struct SessionLayout: Equatable, Sendable {
             let height = Self.keysHeight(width, atMost: size.height * 0.52)
             keys = CGRect(x: left, y: bottom - height, width: width, height: height)
             stage = CGRect(x: 0, y: 0, width: size.width, height: bottom - height - gap)
-            controls = Self.beside(stage, input)
+            besidePicture(input)
         case .none where upright:
             // The picture's own height, a little air around it, and never
             // more than what leaves a usable trackpad.
@@ -116,7 +116,7 @@ public struct SessionLayout: Equatable, Sendable {
             trackpad = CGRect(x: left, y: bar.maxY + gap, width: width, height: click.minY - bar.maxY - gap * 2)
         case .none:
             stage = CGRect(origin: .zero, size: size)
-            controls = Self.beside(stage, input)
+            besidePicture(input)
         }
     }
 
@@ -141,12 +141,18 @@ public struct SessionLayout: Equatable, Sendable {
 
     /// Controls where the picture leaves the most room: a column beside it,
     /// or a row below it.
-    private static func beside(_ stage: CGRect, _ input: Input) -> Controls {
-        let size = input.size, safe = input.safe
+    private mutating func besidePicture(_ input: Input) {
+        let size = input.size, safe = input.safe, gap = Self.gap, barHeight = Self.barHeight
         let picture = CGSize(width: min(stage.width, stage.height * input.aspect), height: min(stage.height, stage.width / max(input.aspect, 0.1)))
         if stage.height - picture.height > max(stage.width - picture.width, barHeight * 1.5) {
             let bottom = stage.maxY < size.height ? stage.maxY : size.height - safe.bottom
-            return .row(CGRect(x: safe.leading + gap, y: bottom - barHeight - gap, width: size.width - safe.leading - safe.trailing - gap * 2, height: barHeight))
+            let row = CGRect(x: safe.leading + gap, y: bottom - barHeight - gap, width: size.width - safe.leading - safe.trailing - gap * 2, height: barHeight)
+            controls = .row(row)
+            // The picture moves up to be clear of them, and gets a little
+            // smaller for it if it must.
+            let clear = row.minY - gap - stage.minY
+            if clear >= picture.height * 0.8 { stage.size.height = clear }
+            return
         }
         // In the strip beside the picture, away from the camera. A strip too
         // narrow for them has the controls over the picture's edge.
@@ -154,7 +160,7 @@ public struct SessionLayout: Equatable, Sendable {
         let inset = max((strip - barHeight) / 2, gap)
         let x = input.cameraTrailing ? inset : size.width - inset - barHeight
         let y = max(stage.minY, safe.top) + gap
-        return .column(CGRect(x: x, y: y, width: barHeight, height: min(stage.maxY, size.height - safe.bottom) - y - gap))
+        controls = .column(CGRect(x: x, y: y, width: barHeight, height: min(stage.maxY, size.height - safe.bottom) - y - gap))
     }
 
     /// Square keys, a lower function row.

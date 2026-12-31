@@ -83,7 +83,7 @@ struct MoreMenu<Label: View>: View {
     var body: some View {
         Menu {
             Section {
-                Button("Type iPhone's Clipboard", systemImage: "doc.on.clipboard") {
+                Button("Type Clipboard", systemImage: "doc.on.clipboard") {
                     if let text = UIPasteboard.general.string, !text.isEmpty { session.keyboard.type(text) } else { session.show("There's no text on the clipboard") }
                 }
                 Button("Wake", systemImage: "sun.max") { session.wake() }
@@ -106,10 +106,14 @@ struct MoreMenu<Label: View>: View {
                         Button("Original Size", systemImage: "arrow.uturn.backward") { Task { await session.restoreDisplay() } }
                     }
                 }
+                Picker(selection: Binding(get: { session.keyboard.table.layout }, set: { session.setLayout($0) })) {
+                    ForEach(TypingTable.layouts(system: session.system), id: \.layout) { Text($0.name).tag($0.layout) }
+                } label: { SwiftUI.Label("Keyboard Layout", systemImage: "keyboard") }
+                .pickerStyle(.menu)
                 Picker(selection: $touchMode) {
                     Text("Trackpad").tag(PointerMode.trackpad)
                     Text("Direct Touch").tag(PointerMode.direct)
-                } label: { SwiftUI.Label("Full-Screen Picture", systemImage: "hand.point.up.left") }
+                } label: { SwiftUI.Label("Touch in Full Screen", systemImage: "hand.point.up.left") }
                 .pickerStyle(.menu)
                 Picker(selection: quality) {
                     Text("Automatic").tag(String?.none)
@@ -119,7 +123,7 @@ struct MoreMenu<Label: View>: View {
             }
             Section {
                 Toggle("Sound", systemImage: "speaker.wave.2", isOn: Binding(get: { sound }, set: { sound = $0; session.setSound($0) }))
-                Toggle("Pointer for BIOS and Games", systemImage: "gamecontroller",
+                Toggle("BIOS Pointer", systemImage: "gamecontroller",
                        isOn: Binding(get: { relative }, set: { relative = $0; session.pointer.relative = $0 }))
             }
         } label: { label }

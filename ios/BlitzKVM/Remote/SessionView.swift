@@ -114,7 +114,7 @@ struct SessionView: View {
     @ViewBuilder
     private func content(_ layout: SessionLayout, size: CGSize, safe: EdgeInsets) -> some View {
         ZStack(alignment: .topLeading) {
-            Stage(view: session.stage, frame: layout.stage, mode: layout.trackpad == nil ? touchMode : .direct)
+            Stage(view: session.stage, frame: layout.stage, mode: layout.trackpad == nil ? touchMode : .direct, typing: showsKeyRow(size))
 
             // Whatever isn't the picture is the deck: opaque, since a zoomed
             // picture runs on under it.
@@ -388,6 +388,7 @@ private struct ClickButton: View {
             .fill(.white.opacity(isDown ? 0.3 : 0.1))
             .overlay {
                 Image(systemName: button == .left ? "computermouse" : "contextualmenu.and.cursorarrow")
+                    .accessibilityHidden(true)
                     .font(.system(size: 17, weight: .medium))
                     .foregroundStyle(.white.opacity(0.75))
             }

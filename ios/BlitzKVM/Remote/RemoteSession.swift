@@ -44,6 +44,7 @@ final class RemoteSession: Identifiable {
     @ObservationIgnored private let audio = AudioPlayer()
     @ObservationIgnored private var refresh: StillRefresh!
     @ObservationIgnored private var address: String
+    @ObservationIgnored private var chosenLayout: String?
     @ObservationIgnored private var password: String?
     @ObservationIgnored private var unverifiedPassword: String?
     @ObservationIgnored private var roaming: AddressRoaming
@@ -182,7 +183,7 @@ final class RemoteSession: Identifiable {
         let was = snapshot
         snapshot = new
         refresh.update(new)
-        keyboard.use(layout: new.KeyboardLayout.flatMap { $0.isEmpty ? nil : $0 }, system: system)
+        keyboard.use(layout: chosenLayout ?? new.KeyboardLayout.flatMap { $0.isEmpty ? nil : $0 }, system: system)
         if new.Phase != was.Phase { AppLog.log("\(device.name): \(new.Phase) (\(new.Status))") }
         if new.Phase == "auth_failed", was.Phase != "auth_failed", !new.Status.contains("locked") {
             wrongPassword = unverifiedPassword != nil || password != nil
@@ -544,6 +545,18 @@ final class RemoteSession: Identifiable {
         guard var saved = computers.device(device.id) else { return }
         (saved.autoQuality, saved.qualityLevel) = (device.autoQuality, device.qualityLevel)
         computers.save(saved)
+    }
+
+    /// The layout the computer uses: the JetKVM keeps it, for everyone who
+    /// types through it.
+    func setLayout(_ code: String) {
+        chosenLayout = code
+        keyboard.use(layout: code, system: system)
+        Task {
+            do { try await engine.call("setKeyboardLayout", params: .object(["layout": .string(code)])) } catch {
+                show("The JetKVM didn't take the layout: \(error.localizedDescription)")
+            }
+        }
     }
 
     func setSound(_ on: Bool) {

@@ -81,7 +81,12 @@ private let fold = CGRect(x: 0, y: 455, width: 669, height: 40)
         // Nearly square: below it.
         let open = SessionLayout(.init(size: CGSize(width: 951, height: 669)))
         guard case .row(let row) = open.controls else { Issue.record("\(open.controls)"); return }
-        #expect(row.minY > (669 + 951 / (16 / 9.0)) / 2)
+        #expect(row.minY >= open.stage.maxY)
+        #expect(open.stage.height >= 951 / (16 / 9.0))
+        // Closed, on its side: the picture gives way a little.
+        let closed = SessionLayout(.init(size: CGSize(width: 678, height: 466), safe: .init(bottom: 21)))
+        guard case .row(let below) = closed.controls else { Issue.record("\(closed.controls)"); return }
+        #expect(below.minY >= closed.stage.maxY && closed.stage.height > 340)
     }
 }
 
