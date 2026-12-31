@@ -82,6 +82,8 @@ struct RequestOutcome {
             self.init("Expired", "clock.badge.xmark", .secondary)
         case "cancelled":
             self.init("Cancelled on \(target)", "minus.circle.fill", .secondary)
+        case "unconfirmed":
+            self.init("Answer not confirmed", "questionmark.circle.fill", .orange)
         default:
             self.init("Waiting for an answer", "clock", .secondary)
         }
@@ -115,16 +117,21 @@ enum UnlockNote {
     /// screen isn't locked).
     static func text(_ request: OpenRequest?, sent: SentDecision?, target: String) -> String {
         guard let request else { return "Asked \(target) to unlock. If its screen is locked, a request comes up to approve." }
-        switch (request.state, sent) {
-        case ("pending", .approved?), ("approved", _):
-            return request.presumed ? "Approved. \(target) didn't say whether it unlocked." : "Approved. The JetKVM unlocks \(target)…"
-        case ("pending", .denied?), ("denied", _): return "Denied: \(target) stays locked."
-        case ("pending", _): return "\(target) is locked. Approve its request to unlock it."
-        case ("done", _): return "\(target) is unlocked."
-        case ("failed", _):
-            let note = request.note.flatMap { $0.isEmpty ? nil : $0 }
-            return "\(target) didn't unlock" + (note.map { ": \($0)" } ?? ".")
-        case ("expired", _): return "The request to unlock \(target) expired."
+        let note = request.note.flatMap { $0.isEmpty ? nil : $0 }
+        switch request.state {
+        // Sent isn't taken yet: another approver may have been faster.
+        case "pending":
+            switch sent {
+            case nil: return "\(target) is locked. Approve its request to unlock it."
+            case .sending?: return "Sending your answer…"
+            case .approved?, .denied?: return "Answer sent. Waiting for the JetKVM…"
+            }
+        case "approved": return "Approved. " + (note ?? "The JetKVM unlocks \(target)…")
+        case "denied": return "Denied. \(target) stays locked."
+        case "done": return "\(target) is unlocked."
+        case "failed": return "\(target) didn't unlock" + (note.map { ": \($0)" } ?? ".")
+        case "unconfirmed": return note ?? "The JetKVM didn't confirm your answer."
+        case "expired": return "The request to unlock \(target) expired."
         default: return "The request to unlock \(target) was withdrawn."
         }
     }

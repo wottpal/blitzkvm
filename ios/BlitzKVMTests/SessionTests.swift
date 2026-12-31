@@ -52,13 +52,14 @@ final class SessionTests: XCTestCase {
         XCTAssertTrue(note().hasPrefix("Asked Mac mini"))
         session.center.receive(box: try f.requestBox(f.ask(kind: Kind.unlock, title: "Unlock Mac mini", secret: SecretKind.mac)), from: f.brokerID)
         XCTAssertEqual(note(), "Mac mini is locked. Approve its request to unlock it.")
-        XCTAssertEqual(note(.approved(grant: false)), "Approved. The JetKVM unlocks Mac mini…")
+        XCTAssertEqual(note(.sending(approving: true)), "Sending your answer…")
+        XCTAssertEqual(note(.approved(grant: false)), "Answer sent. Waiting for the JetKVM…")
         try receive("approved")
         XCTAssertEqual(note(), "Approved. The JetKVM unlocks Mac mini…")
-        XCTAssertEqual(request()?.awaitsBroker, true, "polling goes on: \"done\" comes without a push")
+        XCTAssertEqual(request()?.awaitsBroker(), true, "polling goes on: \"done\" comes without a push")
         try receive("done", note: "unlocked")
         XCTAssertEqual(note(), "Mac mini is unlocked.")
-        XCTAssertEqual(request()?.awaitsBroker, false)
+        XCTAssertEqual(request()?.awaitsBroker(), false)
         // An unlock asked for later isn't this one.
         XCTAssertNil(session.unlockRequest(brokerID: f.brokerID, target: target, since: Date()))
     }

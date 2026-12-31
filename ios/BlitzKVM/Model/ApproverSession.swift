@@ -166,9 +166,10 @@ final class ApproverSession {
     }
 
     /// Expires requests every second and fetches the outbox every
-    /// `interval` while the app is active, until cancelled (a view's task).
-    func poll(every interval: TimeInterval) async {
-        while !Task.isCancelled {
+    /// `interval` while the app is active, until cancelled (a view's task)
+    /// or `wanted` says no.
+    func poll(every interval: TimeInterval, while wanted: () -> Bool = { true }) async {
+        while !Task.isCancelled, wanted() {
             center.expire()
             if UIApplication.shared.applicationState == .active, Date().timeIntervalSince(lastRefresh) >= interval {
                 await refresh()
@@ -243,7 +244,7 @@ final class ApproverSession {
     }
 
     /// The unlock request a computer raised for this iPhone since `asked`,
-    /// open or ended.
+    /// open or ended; the newest.
     func unlockRequest(brokerID: String, target: String, since asked: Date) -> OpenRequest? {
         (center.requests + center.history).filter {
             $0.brokerID == brokerID && $0.ask.kind == Kind.unlock && $0.ask.target == target
@@ -267,6 +268,7 @@ final class ApproverSession {
         }
         guard await transport.result(of: transport.lastSend) else {
             sent[r.id] = nil
+            center.answerNotSent(r)
             throw UserError("The decision didn't reach the relay. Check the connection and try again.")
         }
         sent[r.id] = decision

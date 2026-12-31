@@ -241,6 +241,8 @@ final class ApprovalsTests: XCTestCase {
         XCTAssertEqual(text(ApprovalOutcome(state: "failed", byName: "Alex's iPhone", byMe: false, note: "no prompt")),
                        ["Handled on Alex's iPhone", "Failed: no prompt"])
         XCTAssertEqual(text(ApprovalOutcome(state: "expired", byName: nil, byMe: false, note: nil)), ["Expired", nil])
+        XCTAssertEqual(text(ApprovalOutcome(state: "unconfirmed", byName: nil, byMe: false, note: "Approved here")),
+                       ["Not confirmed", "Approved here"])
         XCTAssertTrue(ApprovalOutcome(state: "failed", byName: "this Mac", byMe: true, note: "the dialog closed").failed)
         XCTAssertFalse(ApprovalOutcome(state: "done", byName: "this Mac", byMe: true, note: nil).failed)
     }

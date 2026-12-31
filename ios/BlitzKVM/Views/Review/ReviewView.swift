@@ -41,8 +41,8 @@ struct ReviewView: View {
         }
         // Polls until the JetKVM said how it ended: an approved unlock is
         // still being typed, and its "done" comes without a push.
-        .task(id: request?.awaitsBroker == true) {
-            if request?.awaitsBroker == true { await session.poll(every: 3) }
+        .task(id: request?.awaitsBroker() == true) {
+            await session.poll(every: 3) { request?.awaitsBroker() == true }
         }
         .sensoryFeedback(.success, trigger: approvedCount)
         .alert("Couldn't Complete", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
