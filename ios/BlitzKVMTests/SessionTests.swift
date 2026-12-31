@@ -1,4 +1,5 @@
 import ApprovalKit
+import SwiftUI
 import XCTest
 @testable import BlitzKVM
 
@@ -73,5 +74,41 @@ final class SessionTests: XCTestCase {
         for _ in 0..<50 where session.pairing == .idle { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(session.pairing, .failed(ApproverSession.noRelayMessage("Desk JetKVM")))
         XCTAssertTrue(session.center.brokers.isEmpty, "nothing is remembered")
+    }
+
+    /// The screens Settings opens need the session too: without it, SwiftUI
+    /// ends the app.
+    func testSettingsOpensPairedJetKVMsAndPasswords() async throws {
+        let model = AppModel(session: try pairedSession(try Fixture()))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        for (row, title) in [("Paired JetKVMs", "Approvals"), ("Mac mini", "Mac mini")] {
+            let window = UIWindow(windowScene: scene)
+            window.rootViewController = UIHostingController(rootView: SettingsView().environment(model))
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true }
+            // Approvals and Passwords come after Control and Privacy, one row each.
+            let path = IndexPath(item: 0, section: row == "Mac mini" ? 3 : 2)
+            var shown: UICollectionView?
+            for _ in 0..<200 where shown == nil {
+                try await Task.sleep(for: .milliseconds(50))
+                shown = Self.find(UICollectionView.self, in: window).flatMap { $0.numberOfSections > path.section ? $0 : nil }
+            }
+            let list = try XCTUnwrap(shown, "Settings shows \(row)")
+            list.scrollToItem(at: path, at: .centeredVertically, animated: false)
+            list.layoutIfNeeded()
+            list.delegate?.collectionView?(list, didSelectItemAt: path)
+            var opened: String?
+            for _ in 0..<200 where opened != title {
+                try await Task.sleep(for: .milliseconds(50))
+                opened = Self.find(UINavigationBar.self, in: window)?.topItem?.title
+            }
+            XCTAssertEqual(opened, title, "\(row) opens")
+        }
+    }
+
+    private static func find<V: UIView>(_ type: V.Type, in view: UIView) -> V? {
+        if let v = view as? V { return v }
+        for sub in view.subviews { if let v = find(type, in: sub) { return v } }
+        return nil
     }
 }
