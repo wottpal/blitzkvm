@@ -143,8 +143,8 @@ struct SessionView: View {
 
             Group {
                 if let pad = layout.trackpad { TrackpadPanel(session: session).place(pad) }
-                if let left = layout.leftClick { ClickButton(session: session, button: .left).place(left) }
-                if let right = layout.rightClick { ClickButton(session: session, button: .right).place(right) }
+                if let left = layout.leftClick { ClickButton(session: session, button: .left, stacked: left.width < 140).place(left) }
+                if let right = layout.rightClick { ClickButton(session: session, button: .right, stacked: right.width < 140).place(right) }
                 if let keys = layout.keys { Keys.computer(session.keyboard).place(keys).transition(.opacity) }
             }
             .modifier(Dimmed(when: session.isAway))
@@ -175,7 +175,7 @@ struct SessionView: View {
         // The one place that decides which keyboard is up: also when the
         // iPhone is turned or folded.
         .onChange(of: keyboardShown && usesSystem(size), initial: true) { _, on in session.stage.capture.showsKeyboard = on }
-        .onChange(of: layout.trackpad == nil && touchMode == .trackpad && session.hasPicture, initial: true) { _, on in
+        .onChange(of: layout.trackpad == nil && !showsKeyRow(size) && touchMode == .trackpad && session.hasPicture, initial: true) { _, on in
             guard on, !explained else { return }
             explained = true
             session.show("Slide anywhere to move the pointer, tap to click", for: 5)
@@ -398,7 +398,9 @@ private struct TrackpadPanel: View {
             .overlay {
                 if session.isConnected {
                     ViewThatFits(in: .vertical) {
-                        hints
+                        hints(all: true)
+                        // A lower pad explains one thing at a time.
+                        hints(all: false)
                         Color.clear
                     }
                     .allowsHitTesting(false)
@@ -411,9 +413,9 @@ private struct TrackpadPanel: View {
             }
     }
 
-    private var hints: some View {
+    private func hints(all: Bool) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            ForEach(GestureHint.allCases.filter { !used.contains($0.rawValue) }) { g in
+            ForEach(GestureHint.allCases.filter { !used.contains($0.rawValue) }.prefix(all ? 4 : 1)) { g in
                 Label(g.text, systemImage: g.symbol).font(.subheadline).labelStyle(HintLabel()).transition(.opacity)
             }
         }
@@ -436,6 +438,8 @@ private struct TrackpadPanel: View {
 private struct ClickButton: View {
     let session: RemoteSession
     let button: PointerButton
+    /// Too narrow for the symbol beside the name.
+    let stacked: Bool
     @GestureState private var isDown = false
 
     private var name: String { button == .left ? "Click" : "Right Click" }
@@ -445,20 +449,17 @@ private struct ClickButton: View {
         RoundedRectangle(cornerRadius: 14, style: .continuous)
             .fill(.white.opacity(isDown ? 0.3 : 0.1))
             .overlay {
+                let arrangement = stacked ? AnyLayout(VStackLayout(spacing: 5)) : AnyLayout(HStackLayout(spacing: 8))
                 ViewThatFits {
-                    HStack(spacing: 8) {
+                    arrangement {
                         Image(systemName: symbol)
-                        Text(name)
-                    }
-                    VStack(spacing: 5) {
-                        Image(systemName: symbol)
-                        Text(name).font(.footnote.weight(.medium))
+                        Text(name).lineLimit(1)
                     }
                     Image(systemName: symbol)
                 }
                 .padding(6)
                 .accessibilityHidden(true)
-                .font(.subheadline.weight(.medium))
+                .font((stacked ? Font.footnote : .subheadline).weight(.medium))
                 .foregroundStyle(.white.opacity(0.85))
             }
             .contentShape(.rect)

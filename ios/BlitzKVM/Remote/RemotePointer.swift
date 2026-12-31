@@ -98,9 +98,13 @@ final class RemotePointer {
         if ends { filledForTyping = false }
         animate(animated && viewport.frame != .zero) { v in
             v.setFrame(frame, keeping: remotePoint)
-            if begins, v.fillScale > v.fitScale * 1.2 {
+            // Again for each size on the way: iOS tells its keyboard's height
+            // only after the space has begun to change.
+            if begins || typing && filledForTyping, v.fillScale > v.fitScale * 1.2 {
                 filledForTyping = true
-                v.focus(on: remotePoint, scale: v.fillScale)
+                // The compose line takes space, not size: what's answered
+                // there is read above it. This still shows half a desktop.
+                v.focus(on: remotePoint, scale: max(v.fillScale, v.fitScale * 2.1))
             } else if ends {
                 v.showAll()
             }

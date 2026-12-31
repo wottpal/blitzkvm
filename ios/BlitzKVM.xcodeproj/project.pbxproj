@@ -814,7 +814,7 @@
 		};
 		EF89E67E8A45B89899ABCED9 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			productRef = "TEMP_1B3761F2-D3F1-43BF-9DEB-A4A4AB179E38" /* ApprovalKit */;
+			productRef = "TEMP_D8401EB7-A44A-4504-B7FB-DC232865DEEB" /* ApprovalKit */;
 		};
 /* End PBXTargetDependency section */
 
@@ -1180,7 +1180,7 @@
 			isa = XCSwiftPackageProductDependency;
 			productName = ApprovalKit;
 		};
-		"TEMP_1B3761F2-D3F1-43BF-9DEB-A4A4AB179E38" /* ApprovalKit */ = {
+		"TEMP_D8401EB7-A44A-4504-B7FB-DC232865DEEB" /* ApprovalKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = ApprovalKit;
 		};

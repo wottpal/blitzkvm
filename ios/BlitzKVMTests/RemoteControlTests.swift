@@ -154,6 +154,16 @@ final class RemotePointerTests: XCTestCase {
         XCTAssertTrue(p.viewport.isFit)
     }
 
+    /// iOS tells its keyboard's height a moment after the key row is there:
+    /// the zoom is the one for the space that's left in the end.
+    func testTypingFillsTheSpaceLeftInTheEnd() {
+        let late = pointer(), atOnce = pointer(), end = CGRect(x: 0, y: 0, width: 400, height: 300)
+        late.setStage(CGRect(x: 0, y: 0, width: 400, height: 600), typing: true, animated: false)
+        late.setStage(end, typing: true, animated: false)
+        atOnce.setStage(end, typing: true, animated: false)
+        XCTAssertEqual(late.viewport.rect, atOnce.viewport.rect)
+    }
+
     func testAZoomOfOnesOwnStays() {
         let p = pointer()
         p.setStage(CGRect(x: 0, y: 0, width: 400, height: 420), typing: true, animated: false)
