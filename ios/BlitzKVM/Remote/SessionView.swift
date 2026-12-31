@@ -115,6 +115,11 @@ struct SessionView: View {
 
     private var asksAboutDraft: Bool { incomplete != nil || askDiscard }
 
+    /// A draft outlives its line: it's still there with the keyboard hidden.
+    private func disconnect() {
+        if draft.isEmpty { close() } else { askDiscard = true }
+    }
+
     // MARK: Layout
 
     private func input(_ proxy: GeometryProxy, size: CGSize, safe: EdgeInsets) -> SessionLayout.Input {
@@ -172,7 +177,7 @@ struct SessionView: View {
             if showsKeyRow(size), safe.top >= 44, size.height > size.width { 
                 // A zoomed picture ends below the camera, not around it.
                 Rectangle().fill(.black).frame(width: size.width, height: safe.top)
-                TypingHeader(session: session, close: { if draft.isEmpty { close() } else { askDiscard = true } }).place(CGRect(x: 0, y: 0, width: size.width, height: safe.top))
+                TypingHeader(session: session, close: disconnect).place(CGRect(x: 0, y: 0, width: size.width, height: safe.top))
             }
 
             switch layout.controls {
@@ -256,7 +261,7 @@ struct SessionView: View {
     private func controls(_ layout: SessionLayout, _ size: CGSize, vertical: Bool) -> some View {
         let arrangement = vertical ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 6))
         arrangement {
-            ControlButton(symbol: "xmark", label: "Disconnect", action: close)
+            ControlButton(symbol: "xmark", label: "Disconnect", action: disconnect)
             SessionTitle(session: session, vertical: vertical)
                 .frame(maxWidth: vertical || explains(layout, size) ? nil : .infinity, maxHeight: vertical ? .infinity : nil, alignment: vertical ? .top : .leading)
             if !vertical, explains(layout, size) { PictureHint(session: session, vertical: false, used: $usedOnPicture) }

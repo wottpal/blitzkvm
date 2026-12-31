@@ -31,6 +31,12 @@ final class DeviceInviteTests: XCTestCase {
         XCTAssertEqual(Set(object.keys), ["n", "a", "i", "c", "s"])
     }
 
+    func testLeavesOutALoginInAnAddress() {
+        var d = device()
+        d.addresses = ["http://user:secret@192.168.1.40:8080/a@b", "user:s@cret@mac.example.ts.net", "https://mac.example.ts.net", "[fd7a::1]"]
+        XCTAssertEqual(DeviceInvite(d).addresses, ["http://192.168.1.40:8080/a@b", "mac.example.ts.net", "https://mac.example.ts.net", "[fd7a::1]"])
+    }
+
     func testRejectsWhatIsntOne() {
         for text in ["", "blitzkvm-device:", "blitzkvm-device:%%%", "blitzkvm-pair:abc", "https://example.com", "blitzkvm-device:e30",
                      "blitzkvm-device:" + String(repeating: "A", count: 9000)] {

@@ -21,10 +21,19 @@ public struct DeviceInvite: Codable, Hashable, Sendable {
 
     public init(_ device: Device) {
         name = device.name
-        addresses = device.addresses
+        addresses = device.addresses.map(Self.withoutLogin)
         deviceID = device.deviceID
         certificateSHA256 = device.certificateSHA256
         system = device.modifierProfile
+    }
+
+    /// "http://user:password@host" without the login: the code says it holds
+    /// no password.
+    private static func withoutLogin(_ address: String) -> String {
+        let start = address.range(of: "://")?.upperBound ?? address.startIndex
+        let end = address[start...].firstIndex { "/?#".contains($0) } ?? address.endIndex
+        guard let at = address[start..<end].lastIndex(of: "@") else { return address }
+        return String(address[..<start] + address[address.index(after: at)...])
     }
 
     public init?(_ text: String) {

@@ -252,9 +252,13 @@ struct EditComputerView: View {
                 } footer: {
                     Text("One per line, the preferred first: the address at home, then the one for away, such as its Tailscale name. A session moves between them by itself.")
                 }
-                Section("JetKVM Password") {
-                    SecureField(hasPassword ? "Stored" : "None", text: $password)
+                Section {
+                    SecureField(hasPassword && !hasNewAddress ? "Stored" : "None", text: $password)
                     if hasPassword { Button("Forget Password", role: .destructive) { forget = true; password = "" }.disabled(forget) }
+                } header: {
+                    Text("JetKVM Password")
+                } footer: {
+                    if hasPassword, hasNewAddress { Text("With a new address, the stored password is forgotten, so it can't go to the wrong device. Enter it here, or when you connect.") }
                 }
             }
             .navigationTitle("Edit Computer")
@@ -272,18 +276,17 @@ struct EditComputerView: View {
     }
 
     private var hasPassword: Bool { !forget && model.computers.password(of: device) != nil }
+    private var hasNewAddress: Bool { model.computers.isNew(Device.parseAddresses(addresses), for: device.id) }
 
     private func save() {
         device.addresses = Device.parseAddresses(addresses)
         device.modifierProfile = system.rawValue
         device.name = device.name.trimmingCharacters(in: .whitespacesAndNewlines)
         if device.name.isEmpty { device.name = device.addresses[0] }
-        guard model.computers.save(device) else {
+        guard model.computers.edit(device, password: password.isEmpty ? nil : password, forgets: forget) else {
             failed = true
             return
         }
-        if forget { model.computers.setPassword(nil, of: device) }
-        if !password.isEmpty { model.computers.setPassword(password, of: device) }
         dismiss()
     }
 }

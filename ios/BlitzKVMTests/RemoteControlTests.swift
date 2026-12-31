@@ -587,6 +587,34 @@ final class ComputersTests: XCTestCase {
         XCTAssertTrue(p.all.isEmpty)
     }
 
+    /// The attack: an edited address (a typo, one from a stranger's note) is
+    /// another device. The stored password doesn't go there.
+    func testAnEditedAddressCostsTheStoredPassword() throws {
+        let p = FakePasswords(), c = Computers(folder: folder, passwords: p.store)
+        var mine = Device(name: "Mac", addresses: ["192.168.1.40", "mac.example.ts.net"], deviceID: "id-1")
+        c.save(mine)
+        c.setPassword("mine", of: mine)
+        // Another name, order or fewer addresses: all known.
+        mine.name = "Mac mini"
+        mine.addresses = ["MAC.example.ts.net"]
+        XCTAssertTrue(c.edit(mine, password: nil, forgets: false))
+        XCTAssertEqual(c.password(of: mine), "mine")
+        // Not either when the old password can't be deleted, now or later.
+        mine.addresses = ["other.example"]
+        p.failsToDelete = true
+        XCTAssertTrue(c.edit(mine, password: nil, forgets: false))
+        XCTAssertNil(c.password(of: mine))
+        XCTAssertNil(Computers(folder: folder, passwords: p.store).password(of: mine))
+        // Entered along with a new address, it's used.
+        mine.addresses = ["third.example"]
+        XCTAssertTrue(c.edit(mine, password: "entered", forgets: false))
+        XCTAssertEqual(c.password(of: mine), "entered")
+        p.failsToDelete = false
+        XCTAssertTrue(c.edit(mine, password: nil, forgets: true))
+        XCTAssertNil(c.password(of: mine))
+        XCTAssertTrue(p.all.isEmpty)
+    }
+
     func testAnAddressThatCantBeSavedCostsNoPassword() throws {
         let p = FakePasswords(), c = Computers(folder: folder, passwords: p.store)
         let mine = Device(name: "Mac", addresses: ["192.168.1.40"], deviceID: "id-1")

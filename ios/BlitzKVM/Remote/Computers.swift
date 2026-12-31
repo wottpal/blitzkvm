@@ -80,8 +80,7 @@ final class Computers {
         guard trusted, var known = existing(deviceID: new.deviceID, addresses: new.addresses) else {
             return save(new) ? new : nil
         }
-        let had = Set(known.addresses.map { $0.lowercased() })
-        let isNew = new.addresses.contains { !had.contains($0.lowercased()) }
+        let isNew = self.isNew(new.addresses, for: known.id)
         known.addresses = new.addresses + known.addresses.filter { a in !new.addresses.contains { $0.lowercased() == a.lowercased() } }
         known.certificateSHA256 = known.certificateSHA256 ?? new.certificateSHA256
         // Saved in one step with the address: from here on the password isn't
@@ -93,6 +92,24 @@ final class Computers {
         if let id = new.deviceID { learned(deviceID: id, for: known.id) }
         known = self.device(known.id) ?? known
         return known
+    }
+
+    /// Whether one of these addresses isn't the saved computer's yet.
+    func isNew(_ addresses: [String], for id: String) -> Bool {
+        let had = Set((device(id)?.addresses ?? []).map { $0.lowercased() })
+        return addresses.contains { !had.contains($0.lowercased()) }
+    }
+
+    /// Saves what was edited, with a password entered along with it (nil:
+    /// none was). A new address costs the stored one, as in `add`: a typo may
+    /// be another JetKVM. False when it couldn't be saved.
+    func edit(_ edited: Device, password: String?, forgets: Bool) -> Bool {
+        var edited = edited
+        let isNew = self.isNew(edited.addresses, for: edited.id)
+        if isNew { edited.asksPassword = true }
+        guard save(edited) else { return false }
+        if password != nil || forgets || isNew { setPassword(password, of: edited) }
+        return true
     }
 
     /// The JetKVM's password as it was last accepted, if it may be used. As
