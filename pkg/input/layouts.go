@@ -54,3 +54,13 @@ func NormalizeKeyboardLayoutCode(layout string) string {
 	}
 	return "en-US"
 }
+
+// The generated German table types <, > and | with AltGr on the digits and
+// the ^ key, where Windows has none of them: they share the key beside the
+// left Shift.
+func init() {
+	german := generatedLayouts["de-DE"]
+	german['<'] = charCombo{hid: 0x64}
+	german['>'] = charCombo{hid: 0x64, shift: true}
+	german['|'] = charCombo{hid: 0x64, altRight: true}
+}

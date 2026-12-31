@@ -72,3 +72,15 @@ func TestEverySupportedLayoutHasATable(t *testing.T) {
 		}
 	}
 }
+
+func TestGermanAngleBracketsAndPipe(t *testing.T) {
+	steps, invalid := BuildPasteMacro("de-DE", "<>|", 20)
+	if len(invalid) != 0 || len(steps) != 6 {
+		t.Fatalf("got %d steps, invalid %q", len(steps), string(invalid))
+	}
+	for i, modifier := range []byte{0, modShiftLeft, modAltRight} {
+		if press := steps[i*2]; press.Keys[0] != 0x64 || press.Modifier != modifier {
+			t.Errorf("%q: key %#x with modifiers %#x", "<>|"[i], press.Keys[0], press.Modifier)
+		}
+	}
+}

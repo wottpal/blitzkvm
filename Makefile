@@ -1,4 +1,4 @@
-.PHONY: build engine emulator test test-race test-timing approvals-rig-test vet vulncheck generate generate-check layouts maclayouts check app
+.PHONY: typing build engine emulator test test-race test-timing approvals-rig-test vet vulncheck generate generate-check layouts maclayouts check app
 
 GO ?= go
 
@@ -69,3 +69,10 @@ check: vet generate-check test-race test-timing vulncheck
 # Native macOS app (builds the Go engine helper and bundles it).
 app:
 	$(MAKE) -C macos app
+
+# The iPhone app's typing tables: which key presses type each character on a
+# PC (pkg/input's layouts) and on a Mac (the layouts macOS ships).
+TYPING := apple/RemoteControlKit/Sources/RemoteControlKit/Resources
+typing:
+	go run ./scripts/gentyping > $(TYPING)/typing-pc.json
+	swift scripts/gentyping.swift > $(TYPING)/typing-mac.json

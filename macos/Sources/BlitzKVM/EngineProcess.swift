@@ -46,15 +46,22 @@ struct EngineError: LocalizedError {
 
 /// Runs and supervises the Go helper (`blitzkvm-engine`): one process per
 /// device session. If it crashes, it is restarted with backoff and the last
-/// connect command is replayed, so the window survives engine failures.
+/// connect command is replayed, so the window survives engine failures. On
+/// iOS, which has no helper processes, the engine runs in the app
+/// (cmd/blitzkvm-mobile), on a thread per session, over a socket pair.
 final class EngineProcess {
     weak var delegate: EngineProcessDelegate?
 
+    #if os(macOS)
     private let executableURL: URL
+    private var process: Process?
+    #else
+    /// The app's end of the running engine's socket pair.
+    private var process: FileHandle?
+    #endif
     private let ioQueue = DispatchQueue(label: "jetkvm.engine.io", qos: .userInteractive)
     /// Guards process and stdinHandle, which writers on other threads use.
     private let writeLock = NSLock()
-    private var process: Process?
     private var stdinHandle: FileHandle?
     private var readHandles: [FileHandle] = []
     // Main-thread state.
@@ -69,14 +76,17 @@ final class EngineProcess {
     /// Awaited commands and RPCs by ID (main thread).
     private var waiting: [Int64: CheckedContinuation<Data?, Error>] = [:]
 
+    #if os(macOS)
     init(executableURL: URL) {
         self.executableURL = executableURL
     }
+    #endif
 
     deinit {
         stop()
     }
 
+    #if os(macOS)
     /// Finds the helper next to the app binary (Contents/Helpers or
     /// Contents/MacOS), or at $BLITZKVM_ENGINE for development.
     static func locateHelper() -> URL? {
@@ -91,6 +101,7 @@ final class EngineProcess {
         ].compactMap { $0 }
         return candidates.first { FileManager.default.isExecutableFile(atPath: $0.path) }
     }
+    #endif
 
     func start() throws {
         stopped = false
@@ -100,7 +111,12 @@ final class EngineProcess {
     func stop() {
         stopped = true
         writeLock.lock()
+        #if os(macOS)
         let p = process
+        #else
+        // Ends both ways at once: the engine and the reader see it.
+        if let process { shutdown(process.fileDescriptor, SHUT_RDWR) }
+        #endif
         process = nil
         try? stdinHandle?.close()
         stdinHandle = nil
@@ -110,7 +126,9 @@ final class EngineProcess {
         // Readability handlers must be removed explicitly: at EOF Foundation
         // keeps calling them with empty data, spinning a CPU core.
         handles.forEach { $0.readabilityHandler = nil }
+        #if os(macOS)
         p?.terminate()
+        #endif
         // The termination handler ignores a process stopped on purpose, so
         // fail what is still awaited here (e.g. an upload when the window
         // closes).
@@ -119,6 +137,7 @@ final class EngineProcess {
         abandoned.values.forEach { $0.resume(throwing: EngineError(message: "the session was closed")) }
     }
 
+    #if os(macOS)
     /// Terminates the helper as a crash would (used by the self-test).
     func simulateCrash() {
         writeLock.lock()
@@ -184,7 +203,77 @@ final class EngineProcess {
         if videoPaused { send(command: EngineCommand(cmd: "setVideoPaused", paused: true)) }
     }
 
-    private func handleTermination(_ proc: Process) {
+    #else
+    private func launch() throws {
+        var fds: [Int32] = [-1, -1]
+        guard socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0 else { throw EngineError(message: "the engine couldn't start (\(errno))") }
+        for fd in fds {
+            var on: Int32 = 1, size: Int32 = 1 << 20
+            // A closed end is an error to handle, not a signal.
+            setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+            setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &size, socklen_t(MemoryLayout<Int32>.size))
+            setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &size, socklen_t(MemoryLayout<Int32>.size))
+        }
+        // Two descriptors for the app's end: the reader's stays valid until
+        // it has seen the end, whenever stop() closes the writer's.
+        let engineEnd = fds[1], reader = dup(fds[0])
+        guard reader >= 0 else {
+            close(fds[0]); close(fds[1])
+            throw EngineError(message: "the engine couldn't start (\(errno))")
+        }
+        let handle = FileHandle(fileDescriptor: fds[0], closeOnDealloc: true)
+        writeLock.lock()
+        process = handle
+        stdinHandle = handle
+        writeLock.unlock()
+        Self.thread("engine") { _ = BKEngineRun(engineEnd) }
+        let queue = ioQueue
+        Self.thread("engine reader") { [weak self] in
+            var parser = FrameParser()
+            var buffer = [UInt8](repeating: 0, count: 256 << 10)
+            while true {
+                let n = read(reader, &buffer, buffer.count)
+                if n < 0 && errno == EINTR { continue }
+                guard n > 0 else { break }
+                let data = Data(buffer[0..<n])
+                let ok = queue.sync { () -> Bool in
+                    do {
+                        self?.dispatch(try parser.feed(data))
+                        return true
+                    } catch {
+                        AppLog.log("engine protocol error: \(error)")
+                        return false
+                    }
+                }
+                guard ok else { break }
+            }
+            shutdown(reader, SHUT_RDWR)
+            close(reader)
+            DispatchQueue.main.async { self?.handleTermination(handle) }
+        }
+        if videoPaused { send(command: EngineCommand(cmd: "setVideoPaused", paused: true)) }
+    }
+
+    private static func thread(_ name: String, _ body: @escaping () -> Void) {
+        let thread = Thread(block: body)
+        thread.name = "blitzkvm \(name)"
+        thread.qualityOfService = .userInteractive
+        thread.stackSize = 1 << 20
+        thread.start()
+    }
+    #endif
+
+    #if os(macOS)
+    private typealias Running = Process
+    private static func reason(_ p: Process) -> String {
+        "engine \(p.processIdentifier) ended (\(p.terminationReason == .uncaughtSignal ? "signal" : "exit") \(p.terminationStatus))"
+    }
+    #else
+    private typealias Running = FileHandle
+    private static func reason(_ p: FileHandle) -> String { "the engine ended" }
+    #endif
+
+    private func handleTermination(_ proc: Running) {
         writeLock.lock()
         let isCurrent = process === proc
         if isCurrent {
@@ -199,8 +288,8 @@ final class EngineProcess {
         abandoned.values.forEach { $0.resume(throwing: EngineError(message: "the engine restarted")) }
         guard !stopped else { return }
         restarts += 1
-        let why = proc.terminationReason == .uncaughtSignal ? "signal \(proc.terminationStatus)" : "exit \(proc.terminationStatus)"
-        AppLog.log("engine \(proc.processIdentifier) ended (\(why)); restarting")
+        let why = Self.reason(proc)
+        AppLog.log("\(why); restarting")
         delegate?.engineDidRestart(self, reason: why)
         let delay = restartDelay
         restartDelay = min(restartDelay * 2, 10)

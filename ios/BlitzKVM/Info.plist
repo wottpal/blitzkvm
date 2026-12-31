@@ -28,6 +28,7 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>blitzkvm-pair</string>
+				<string>blitzkvm-device</string>
 			</array>
 		</dict>
 	</array>
@@ -35,10 +36,21 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_jetkvm._tcp</string>
+	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>The camera scans the pairing code that BlitzKVM shows on your Mac.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Face ID confirms each approval and unlocks the passwords you store for your computers.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>BlitzKVM connects to the JetKVMs in your network to show and control your computers.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
@@ -49,6 +61,8 @@
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 </dict>
 </plist>

@@ -59,7 +59,12 @@ enum Keychain {
         var add = base
         add[kSecValueData] = data
         add[kSecAttrLabel] = label
+        #if os(macOS)
         add[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlock
+        #else
+        // On this iPhone, unlocked: never in a backup or on another device.
+        add[kSecAttrAccessible] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        #endif
         return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
     }
 

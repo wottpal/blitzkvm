@@ -104,3 +104,29 @@ func InvalidRunesString(invalid []rune) string {
 	}
 	return strings.Join(parts, ", ")
 }
+
+// Stroke is one key press that takes part in typing a character: its HID
+// usage and modifier bits (left Shift, right Alt).
+type Stroke struct{ HID, Modifiers byte }
+
+// TypingTable says how each character of a layout is typed, dead keys
+// included, as BuildPasteMacro types it; nil for a layout without a table.
+func TypingTable(layout string) map[rune][]Stroke {
+	table := generatedLayouts[NormalizeKeyboardLayoutCode(layout)]
+	if table == nil {
+		return nil
+	}
+	out := make(map[rune][]Stroke, len(table))
+	for r, combo := range table {
+		var strokes []Stroke
+		if combo.accent != nil {
+			strokes = append(strokes, Stroke{combo.accent.hid, modifierMask(combo.accent.shift, combo.accent.altRight)})
+		}
+		strokes = append(strokes, Stroke{combo.hid, modifierMask(combo.shift, combo.altRight)})
+		if combo.deadKey {
+			strokes = append(strokes, Stroke{hidSpace, 0})
+		}
+		out[r] = strokes
+	}
+	return out
+}

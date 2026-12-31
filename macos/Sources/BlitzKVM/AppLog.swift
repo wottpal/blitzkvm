@@ -8,7 +8,7 @@ enum AppLog {
     private static let maxSize = 10 << 20
     private static let queue = DispatchQueue(label: "jetkvm.applog", qos: .utility)
     private static let echo = isatty(STDERR_FILENO) == 1
-    private static let directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/BlitzKVM")
+    private static let directory = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0].appendingPathComponent("Logs/BlitzKVM")
     // Queue state.
     private static var fd: Int32 = -1
     private static var size = 0

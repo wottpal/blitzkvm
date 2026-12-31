@@ -1,4 +1,10 @@
+#if canImport(AppKit)
 import AppKit
+typealias PlatformView = NSView
+#else
+import UIKit
+typealias PlatformView = UIView
+#endif
 import CoreVideo
 import JetKVMCore
 import Metal
@@ -33,7 +39,7 @@ import simd
 /// (a drawable's contents are not kept). The result is bit-identical to
 /// drawing everything (VideoViewTests); any change of size, layout, filter
 /// or colorimetry draws everything.
-class VideoView: NSView {
+class VideoView: PlatformView {
     var scalingMode: ScalingMode {
         get { state.withLock { $0.mode } }
         set { state.withLock { $0.mode = newValue }; redraw() }
@@ -65,6 +71,18 @@ class VideoView: NSView {
             if changed { redraw() }
         }
     }
+    /// Where the video goes, in physical pixels, instead of a layout by
+    /// `scalingMode` (the iPhone app's zoom). While `moving` (a pinch, a pan,
+    /// a glide) each frame shows another part of the picture: it is drawn
+    /// with a plain filter then, and sharp once it rests.
+    func setViewport(_ layout: VideoLayout?, moving: Bool) {
+        let changed = state.withLock { s -> Bool in
+            guard s.viewport != layout || s.moving != moving else { return false }
+            (s.viewport, s.moving) = (layout, moving)
+            return true
+        }
+        if changed { redraw() }
+    }
     /// Latest layout in physical pixels, for pointer mapping.
     var layout: VideoLayout { state.withLock { $0.layout } }
     /// Frames drawn, each counted once however often it is drawn again.
@@ -78,6 +96,8 @@ class VideoView: NSView {
         var filter = ScalingFilter.automatic
         var matchScale: Double = 1
         var pan: (x: Double, y: Double) = (0.5, 0.5)
+        var viewport: VideoLayout?
+        var moving = false
         var pointScale: Double = 2
         var drawableSize = CGSize.zero
         var layout = VideoLayout(x: 0, y: 0, width: 0, height: 0, nearest: false)
@@ -493,12 +513,11 @@ class VideoView: NSView {
     }
     """
 
-    init?(frame: NSRect, device: MTLDevice? = MTLCreateSystemDefaultDevice()) {
+    init?(frame: CGRect, device: MTLDevice? = MTLCreateSystemDefaultDevice()) {
         guard let device, let queue = device.makeCommandQueue() else { return nil }
         self.device = device
         self.commandQueue = queue
         super.init(frame: frame)
-        wantsLayer = true
         metalLayer.device = device
         // 10 bits per channel: the picture is computed in floating point,
         // and 8-bit output would add a rounding step of its own (uneven
@@ -517,13 +536,23 @@ class VideoView: NSView {
         // vsync and holds a drawable for a refresh. Measured from decode to
         // screen at 60 Hz: 52 -> 18 ms in a window, 48 -> 7 ms in full
         // screen. BLITZKVM_DISPLAY_SYNC=1 turns it back on (A/B).
+        // (iOS always waits for vsync.)
+        #if canImport(AppKit)
         metalLayer.displaySyncEnabled = ProcessInfo.processInfo.environment["BLITZKVM_DISPLAY_SYNC"] == "1"
-        metalLayer.backgroundColor = NSColor.black.cgColor
+        #endif
+        metalLayer.backgroundColor = CGColor(gray: 0, alpha: 1)
         // The remote desktop's pixels are sRGB-encoded (the capture only
         // changes the matrix, not the transfer function). Tagging them sRGB
         // shows them as the remote Mac does; Rec.709 would wash them out.
         metalLayer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
+        #if canImport(AppKit)
+        wantsLayer = true
         layer = metalLayer
+        #else
+        // A sublayer: the render queue may not touch the view's own layer.
+        metalLayer.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull()]
+        layer.addSublayer(metalLayer)
+        #endif
         CVMetalTextureCacheCreate(kCFAllocatorDefault, nil, device, nil, &textureCache)
         do {
             try buildPipelines()
@@ -535,7 +564,9 @@ class VideoView: NSView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    #if canImport(AppKit)
     override var acceptsFirstResponder: Bool { true }
+    #endif
 
     private func buildPipelines() throws {
         let library = try device.makeLibrary(source: Self.shaderSource, options: nil)
@@ -578,6 +609,7 @@ class VideoView: NSView {
         linearClampSampler = device.makeSamplerState(descriptor: sd)
     }
 
+    #if canImport(AppKit)
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         updateDrawableSize()
@@ -588,11 +620,27 @@ class VideoView: NSView {
         updateDrawableSize()
     }
 
+    private var backingScale: CGFloat { window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
+    #else
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        metalLayer.frame = bounds
+        updateDrawableSize()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        updateDrawableSize()
+    }
+
+    private var backingScale: CGFloat { traitCollection.displayScale }
+    #endif
+
     /// Backing scale factor of the screen the view is on.
     var pointScale: Double { state.withLock { $0.pointScale } }
 
     private func updateDrawableSize() {
-        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        let scale = backingScale
         metalLayer.contentsScale = scale
         let size = CGSize(width: (bounds.width * scale).rounded(), height: (bounds.height * scale).rounded())
         state.withLock {
@@ -882,6 +930,7 @@ class VideoView: NSView {
         // the moves). It is drawn again then, a few times at most (a window
         // that is not on screen has every drawable dropped).
         let renderID = s.renders, renderSerial = s.frameSerial
+        #if !targetEnvironment(simulator) // has no presented times
         drawable.addPresentedHandler { [weak self] d in
             guard d.presentedTime == 0, let self else { return }
             let again = self.state.withLock { s -> Bool in
@@ -893,6 +942,7 @@ class VideoView: NSView {
             }
             if again { self.redraw() }
         }
+        #endif
         timeline.drawable = CACurrentMediaTime()
         let layout = encode(s, into: drawable.texture, commandBuffer: commandBuffer)
         let upscaled = state.withLock { $0.textUpscaling }
@@ -904,12 +954,14 @@ class VideoView: NSView {
         if let probe, let onPresented {
             let serial = s.frameSerial
             commandBuffer.addCompletedHandler { _ in probe.withLock { $0.gpuDone = CACurrentMediaTime() } }
+            #if !targetEnvironment(simulator)
             drawable.addPresentedHandler { d in
                 onPresented(serial, probe.withLock { t -> RenderTimeline in
                     t.presented = d.presentedTime
                     return t
                 })
             }
+            #endif
         }
         commandBuffer.present(drawable)
         commandBuffer.commit()
@@ -994,7 +1046,7 @@ class VideoView: NSView {
         var rect = SIMD4<Float>()
         var draw: Draw?
         if let source {
-            let l = VideoLayout.compute(videoWidth: source.width, videoHeight: source.height,
+            let l = s.viewport ?? VideoLayout.compute(videoWidth: source.width, videoHeight: source.height,
                                         drawableWidth: size.width, drawableHeight: size.height,
                                         mode: s.mode, pointScale: s.pointScale, matchScale: s.matchScale, pan: s.pan)
             layout = l
@@ -1008,12 +1060,14 @@ class VideoView: NSView {
                 // Whole-multiple mode exists for exact pixels; elsewhere it is a preference.
                 let exactNearest = l.nearest && (s.exactPixels || s.mode == .integer)
                 let fsrFilter = [.automatic, .fsr, .fsrSharp, .easu].contains(s.filter)
-                let upscale = s.filter == .automatic && Self.textUpscaling && !identity && scale > 1 && scale <= TextUpscaler.maxScale
+                let upscale = s.filter == .automatic && !s.moving && Self.textUpscaling && !identity && scale > 1 && scale <= TextUpscaler.maxScale
                     && !exactNearest && !textUpscalerTooSlow.withLock({ $0 }) && textUpscaler != nil
                 sharpenPending = upscale && largeChange
                 state.withLock { $0.textUpscaling = upscale && !largeChange }
                 let resample: Resample
-                if upscale {
+                if s.moving {
+                    resample = .filter(scale < 1 ? 1 : 3)
+                } else if upscale {
                     resample = largeChange ? .fsr(Self.rcasStops) : .textUpscaler
                 } else if fsrFilter, Self.fsrUpscaling || s.filter != .automatic, scale >= 1 && !identity && !exactNearest {
                     resample = s.filter == .easu ? .easu : .fsr(s.filter == .fsrSharp ? 0 : Self.rcasStops)
@@ -1470,7 +1524,7 @@ class VideoView: NSView {
     func currentLayout() -> VideoLayout {
         state.withLock { s in
             guard let frame = s.frame else { return s.layout }
-            return VideoLayout.compute(videoWidth: CVPixelBufferGetWidth(frame), videoHeight: CVPixelBufferGetHeight(frame),
+            return s.viewport ?? VideoLayout.compute(videoWidth: CVPixelBufferGetWidth(frame), videoHeight: CVPixelBufferGetHeight(frame),
                                        drawableWidth: s.drawableSize.width, drawableHeight: s.drawableSize.height,
                                        mode: s.mode, pointScale: s.pointScale, matchScale: s.matchScale, pan: s.pan)
         }
@@ -1483,12 +1537,14 @@ class VideoView: NSView {
         }
     }
 
+    #if canImport(AppKit)
     /// Converts a point in view coordinates to physical pixels (top-left
     /// origin), matching `layout`.
     func physicalPoint(_ point: NSPoint) -> (Double, Double) {
         let scale = Double(metalLayer.contentsScale)
         return (Double(point.x) * scale, Double(bounds.height - point.y) * scale)
     }
+    #endif
 }
 
 /// A value guarded by a lock.

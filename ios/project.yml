@@ -13,15 +13,44 @@ configFiles:
 packages:
   ApprovalKit:
     path: ../apple/ApprovalKit
+  RemoteControlKit:
+    path: ../apple/RemoteControlKit
 targets:
+  # The Mac app's platform-independent logic, compiled for iOS.
+  JetKVMCore:
+    type: framework.static
+    platform: iOS
+    sources:
+      - path: ../macos/Sources/JetKVMCore
+        group: Mac
+    dependencies:
+      # The app links it, once.
+      - package: ApprovalKit
+        link: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.fmdlabs.blitzkvm.core
+        GENERATE_INFOPLIST_FILE: YES
   BlitzKVM:
     type: application
     platform: iOS
     sources:
       - path: BlitzKVM
       - path: Shared
+      # The Mac app's session, decoder, renderer and audio, shared as they are.
+      - path: ../macos/Sources/BlitzKVM
+        group: Mac
+        includes: [AppLog.swift, AudioPlayer.swift, EngineProcess.swift, FSR.swift, Keychain.swift, StillRefresh.swift,
+                   TextUpscaler.swift, TextUpscalerWeights.swift, VideoDecoder.swift, VideoView.swift]
+    preBuildScripts:
+      - name: Build the engine (Go)
+        script: exec "$SRCROOT/scripts/build-engine.sh"
+        basedOnDependencyAnalysis: false
+        outputFiles: [$(BUILT_PRODUCTS_DIR)/libblitzkvm-engine.a]
     dependencies:
       - package: ApprovalKit
+      - package: RemoteControlKit
+      - target: JetKVMCore
       - target: NotificationService
     settings:
       base:
@@ -30,6 +59,12 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SUPPORTS_MACCATALYST: NO
+        SWIFT_OBJC_BRIDGING_HEADER: Engine/BlitzKVMEngine.h
+        LIBRARY_SEARCH_PATHS: $(inherited) $(BUILT_PRODUCTS_DIR)
+        OTHER_LDFLAGS: -lblitzkvm-engine -lz -lresolv
+        # The engine's build script reads and writes Go's caches.
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
         SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
     entitlements:
@@ -54,12 +89,22 @@ targets:
           UIApplicationSupportsMultipleScenes: false
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        # JetKVMs answer in the local network, most over plain http; the
+        # engine checks who answers before it sends a password.
+        NSLocalNetworkUsageDescription: BlitzKVM connects to the JetKVMs in your network to show and control your computers.
+        NSBonjourServices:
+          - _jetkvm._tcp
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
         NSFaceIDUsageDescription: Face ID confirms each approval and unlocks the passwords you store for your computers.
         NSCameraUsageDescription: The camera scans the pairing code that BlitzKVM shows on your Mac.
         CFBundleURLTypes:
           - CFBundleURLName: com.fmdlabs.blitzkvm.pair
             CFBundleURLSchemes:
               - blitzkvm-pair
+              - blitzkvm-device
   NotificationService:
     type: app-extension
     platform: iOS
