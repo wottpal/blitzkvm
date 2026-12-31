@@ -122,7 +122,7 @@ final class RemoteKeyboard {
     @discardableResult
     func type(_ text: String) -> Bool {
         // Not from the text field: that one doesn't know of it.
-        onKey()
+        if text.contains(where: { table.strokes(for: $0) != nil }) { onKey() }
         return typeOut(text)
     }
 

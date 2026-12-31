@@ -257,8 +257,9 @@ final class RemoteSession: Identifiable {
         prompt = nil
         // Kept only once the JetKVM took it, and again should that have
         // failed the last time.
-        if let accepted = login.accepted(at: address) { password = accepted }
-        if let password, computers.password(of: device) != password { computers.setPassword(password, of: device) }
+        let accepted = login.accepted(at: address)
+        if let accepted { password = accepted }
+        if let password, accepted != nil || computers.password(of: device) != password { computers.setPassword(password, of: device) }
         device.lastConnected = Date()
         saveDevice()
         // Left behind by a session that ended without putting it back (the

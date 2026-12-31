@@ -326,6 +326,8 @@ final class RemoteKeyboardTests: XCTestCase {
         var moved = 0
         k.onKey = { moved += 1 }
         k.apply(TextEdit(from: "teh", to: "the"))
+        k.type("")
+        k.type("🙂")
         XCTAssertEqual(moved, 0)
         k.type("abc")
         k.tap(HID.left)

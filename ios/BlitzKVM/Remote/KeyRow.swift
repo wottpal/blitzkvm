@@ -153,10 +153,11 @@ struct ComposeLine: View {
     var tools: KeyRowTools?
     @Binding var text: String
     @FocusState.Binding var focused: Bool
-    /// A draft with characters the computer's keyboard doesn't have.
-    @State private var incomplete: Incomplete?
+    /// A draft with characters the computer's keyboard doesn't have. The
+    /// question about it takes the focus, which mustn't close the line.
+    @Binding var incomplete: Incomplete?
 
-    private struct Incomplete {
+    struct Incomplete {
         var missing: String
         var andReturn: Bool
     }

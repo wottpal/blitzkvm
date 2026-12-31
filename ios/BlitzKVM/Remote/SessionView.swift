@@ -20,6 +20,7 @@ struct SessionView: View {
     @State private var composeHeight: CGFloat = 0
     @State private var askPower: RemoteSession.Power?
     @State private var askDiscard = false
+    @State private var incomplete: ComposeLine.Incomplete?
     @State private var password = ""
     /// What the picture was used for as a trackpad: no need to explain it.
     @AppStorage("usedPictureGestures") private var usedOnPicture = ""
@@ -86,7 +87,10 @@ struct SessionView: View {
         }
         .onChange(of: composeFocused) { _, on in
             // Put away by iOS (a swipe, a connected keyboard).
-            if !on, composing { composing = false }
+            if !on, composing, !asksAboutDraft { composing = false }
+        }
+        .onChange(of: asksAboutDraft) { _, asks in
+            if !asks, composing { composeFocused = true }
         }
         .alert("Password for \(session.device.name)", isPresented: Binding(get: { session.prompt != nil }, set: { if !$0 { session.prompt = nil } }), presenting: session.prompt) { prompt in
             SecureField("Password", text: $password)
@@ -108,6 +112,8 @@ struct SessionView: View {
                 : "\(session.device.name) stops at once. Unsaved work is lost.")
         }
     }
+
+    private var asksAboutDraft: Bool { incomplete != nil || askDiscard }
 
     // MARK: Layout
 
@@ -185,7 +191,7 @@ struct SessionView: View {
                 VStack(spacing: 0) {
                     if composing {
                         ComposeLine(session: session, tools: isLow(size) ? KeyRowTools(composing: $composing, hide: hideKeyboard) : nil,
-                                    text: $draft, focused: $composeFocused)
+                                    text: $draft, focused: $composeFocused, incomplete: $incomplete)
                             .padding(.bottom, isLow(size) ? 6 : 0)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composeHeight = $0 }
                     }
@@ -431,6 +437,8 @@ private struct SessionTitle: View {
                     }
                 }
                 .padding(.leading, 6)
+                // As large as the row is high.
+                .dynamicTypeSize(...DynamicTypeSize.xLarge)
             }
         }
         .accessibilityElement(children: .combine)
@@ -598,6 +606,7 @@ private struct ClickButton: View {
                     Image(systemName: symbol)
                 }
                 .padding(6)
+                .dynamicTypeSize(...DynamicTypeSize.xLarge)
                 .accessibilityHidden(true)
                 .font((stacked ? Font.footnote : .subheadline).weight(.medium))
                 .foregroundStyle(.white.opacity(0.85))

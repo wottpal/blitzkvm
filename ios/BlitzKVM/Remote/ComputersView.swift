@@ -117,7 +117,8 @@ private struct ComputerCard: View {
             .overlay(alignment: .bottomTrailing) {
                 if let date = model.computers.preferences[device.id]?.lastPicture, model.computers.pictures[device.id] != nil {
                     // An old picture must not pass for a live one.
-                    Text("Preview \(date, format: .relative(presentation: .numeric, unitsStyle: .abbreviated))")
+                    (Date().timeIntervalSince(date) < 60 ? Text("Preview just now")
+                        : Text("Preview \(date, format: .relative(presentation: .numeric, unitsStyle: .abbreviated))"))
                         .font(.caption2.weight(.medium)).foregroundStyle(.white)
                         .padding(.horizontal, 8).padding(.vertical, 4)
                         .background(.black.opacity(0.6), in: .capsule)
