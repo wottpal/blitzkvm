@@ -356,7 +356,7 @@ Ask the owner before you:
 - delete images from a real device's storage;
 - change the roadmap or a recorded design decision.
 
-CI (`.github/workflows/ci.yml`, macOS 26) runs `make check`'s steps and unsigned macOS and iPhone builds on pull requests and on demand, and on pushes to `main` while the repository is public (macOS minutes are billed on private repositories). `webui-smoke.yml` runs JetKVM's own web UI against the emulator, on demand.
+CI (`.github/workflows/ci.yml`) runs `make check`'s steps and an unsigned build of the Mac app on macOS 26, and the iPhone app's build and unit tests on Xcode 27, on pull requests and on demand, and on pushes to `main` while the repository is public (macOS minutes are billed on private repositories). `webui-smoke.yml` runs JetKVM's own web UI against the emulator, on demand.
 
 ### Signing and distribution
 
