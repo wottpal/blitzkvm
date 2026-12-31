@@ -64,6 +64,7 @@ maclayouts:
 # The same steps as .github/workflows/fork-check.yml.
 check: vet generate-check test-race test-timing vulncheck
 	cd third_party/openh264-go && $(GO) test -count=1 ./...
+	swift test --package-path apple/RemoteControlKit
 	$(MAKE) -C macos test
 
 # Native macOS app (builds the Go engine helper and bundles it).

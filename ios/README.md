@@ -1,22 +1,29 @@
 # BlitzKVM for iPhone
 
-An authenticator for BlitzKVM's remote approvals ([`approval/PROTOCOL.md`](../approval/PROTOCOL.md)). When something on a
-remote Mac needs your approval (sudo, a 1Password CLI access prompt, a macOS password dialog, the lock screen, an
-agent's `blitzkvm-remote confirm`), the JetKVM's broker sends a request, and the iPhone shows a notification. Open
-it, check what is asked, where, by which process chain, and that the two-digit code matches the one on the remote
-computer, then approve with Face ID or deny. When the request needs a password (the remote Mac's own, or the
-1Password account password), the approval can carry one stored on the iPhone, sealed to that one request.
+Shows and controls the computers behind your JetKVMs, and approves what they ask for. How to use it is in the
+[README](../README.md#on-the-iphone); this is for those who build it.
 
-The iPhone talks only to the relay (`relay/`, a Cloudflare Worker), never to the JetKVM. Everything it sends and
-receives is a sealed box (HPKE) in a request signed with its own keys; the relay sees neither the request nor a
-password.
+- **Remote control** connects straight to the JetKVM, in the local network or over a VPN, with the same Go engine
+  as the Mac app. The engine runs inside the app (`cmd/blitzkvm-mobile`, a C library) and speaks the same frames,
+  over a socket pair.
+- **Approvals** ([`approval/PROTOCOL.md`](../approval/PROTOCOL.md)): when something on a remote Mac needs your
+  approval (sudo, a 1Password CLI access prompt, a macOS password dialog, the lock screen, an agent's
+  `blitzkvm-remote confirm`), the JetKVM's broker sends a request, and the iPhone shows a notification. Open it,
+  check what is asked, where, by which process chain, and that the two-digit code matches the one on the remote
+  computer, then approve with Face ID or deny. When the request needs a password (the remote Mac's own, or the
+  1Password account password), the approval can carry one stored on the iPhone, sealed to that one request.
+
+Approvals go only through the relay (`relay/`, a Cloudflare Worker). Everything the iPhone sends and receives there
+is a sealed box (HPKE) in a request signed with its own keys; the relay sees neither the request nor a password.
 
 ## Requirements
 
-- Xcode 27 or later (Swift 6 toolchain; the code builds in the Swift 5 language mode), iOS 18 or later on the
-  iPhone. Face ID or Touch ID and a passcode on the device.
+- Xcode 27.1 or later (the iOS 27.1 SDK knows the iPhone Duo's fold; Swift 6 toolchain, the code builds in the
+  Swift 5 language mode), iOS 18 or later on the iPhone. Face ID or Touch ID and a passcode on the device.
+- Go: a build phase (`scripts/build-engine.sh`) builds the engine. Any recent `go` downloads the version `go.mod` pins.
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen) only to regenerate the project (`brew install xcodegen`).
-- A JetKVM with the BlitzKVM firmware's broker, a relay, and a Mac that owns the broker (BlitzKVM for macOS).
+- For approvals: a JetKVM with the BlitzKVM firmware's broker, a relay, and a Mac that owns the broker (BlitzKVM for
+  macOS). Remote control needs only a JetKVM.
 
 ## Layout
 
@@ -25,12 +32,20 @@ password.
 | `project.yml` | XcodeGen spec; `BlitzKVM.xcodeproj` is generated from it (both are committed) |
 | `Config/` | `Base.xcconfig` (shared settings), `Local.xcconfig.example` (the signing team, copied to the gitignored `Local.xcconfig`) |
 | `BlitzKVM/` | The app: `App/` (entry point, app delegate), `Model/` (session, relay transport, pairing, notifications), `Views/` (SwiftUI; `Views/Review/` the request review, which reads ApprovalKit's `ApprovalSummary`, as the Mac does) |
+| `BlitzKVM/Remote/` | Remote control: `RemoteSession` (one session, from the tap to the last frame), `RemotePointer` and `RemoteKeyboard` (what fingers and keys mean for the remote), `StageView` (the picture and raw touches), `KeyCapture` (iOS's keyboard, dictation, a connected keyboard), `SessionView` and its parts, `Computers` and `Login` (saved computers, their passwords) |
+| `Engine/`, `scripts/` | The engine's C header and its build |
 | `NotificationService/` | The Notification Service Extension: turns the relay's generic alert into the request's text |
 | `Shared/` | Compiled into both: identifiers, push parsing and the notification text |
-| `BlitzKVMTests/` | Unit tests (notification text, pairing codes, the session without the network; how requests read is tested in ApprovalKit) |
+| `BlitzKVMTests/` | Unit tests (what pointer, keyboard and saved computers do, with the attacks on stored passwords; notification text, pairing codes, the session without the network; how requests read is tested in ApprovalKit) |
 
 The protocol itself (keys, rosters, requests, decisions, boxes, the relay's HTTP endpoints) is
-[`apple/ApprovalKit`](../apple/ApprovalKit), a local Swift package both targets link.
+[`apple/ApprovalKit`](../apple/ApprovalKit), a local Swift package both targets link. Gestures, zoom, layout and typing
+tables are [`apple/RemoteControlKit`](../apple/RemoteControlKit), whose tests need no simulator. The decoder, the
+renderer, the audio player, the engine client and `JetKVMCore` are the Mac app's files (`project.yml` lists them):
+change them for both.
+
+`SessionLayout` decides where everything goes from the space there is, the fold (`reservedRegions(kind: .division)`)
+and the keyboard, never from the device's model. Add a pose there, with a test.
 
 ## Build and sign
 
@@ -55,10 +70,10 @@ From the command line (from the repository root):
 # a device build without signing
 xcodebuild build -project ios/BlitzKVM.xcodeproj -scheme BlitzKVM -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO
 # the unit tests
-xcodebuild test -project ios/BlitzKVM.xcodeproj -scheme BlitzKVM -destination 'platform=iOS Simulator,name=iPhone 15'
+xcodebuild test -project ios/BlitzKVM.xcodeproj -scheme BlitzKVM -destination 'platform=iOS Simulator,name=iPhone 17'
 ```
 
-A destination without `OS=` means the newest runtime (`OS:latest`), so `name=iPhone 15` needs an iPhone 15
+A destination without `OS=` means the newest runtime (`OS:latest`), so `name=iPhone 17` needs an iPhone 17
 simulator on that runtime; `-showdestinations` lists what's there, or name another one (`,OS=18.4`).
 
 After changing targets, files, settings, entitlements or Info.plist keys, edit `project.yml` and run `xcodegen` in
@@ -121,7 +136,12 @@ in Settings or the first time a request asks for one.
 
 ## Simulator
 
-The Simulator reports a Secure Enclave but refuses to create keys in it, so Debug builds on the Simulator use
+For remote control, run the emulator (`make emulator`) and add `127.0.0.1:8080` in the app. Its live test picture is
+H.264, which the app offers only with `-h264 YES` (Debug builds); with an H.265 clip (`--replay-h265`) nothing is
+needed. A Debug build compares pictures slowly and falls behind at high resolutions: judge the speed of a Release
+build. Pointer and keys arrive in the emulator's log with `--log-inputs`.
+
+For approvals: the Simulator reports a Secure Enclave but refuses to create keys in it, so Debug builds on the Simulator use
 software keys and a software vault (the app shows "Development Keys"). Face ID is asked only when enrolled
 (Features › Face ID). Launch with `-demo` (Debug builds; on an iPhone through `xcrun devicectl device process launch … com.fmdlabs.blitzkvm -demo`) for a paired JetKVM with five open requests and an answered one in memory,
 without a network: add `-demo-open 0` to `5` to open a review (sudo, password dialog, 1Password, confirm, unlock, answered), `-demo-screen devices` or `settings` for a tab.

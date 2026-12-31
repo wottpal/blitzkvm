@@ -20,6 +20,7 @@ BlitzKVM started from [lkarlslund/jetkvm-desktop](https://github.com/lkarlslund/
 - **Clipboard sync with a Mac.** Copy on one Mac, paste on the other: text, rich text and images, over the JetKVM's USB cable, with nothing installed on the remote Mac but a key (BlitzKVM firmware).
 - **AI agents.** One MCP server gives Claude Code, Codex and others the computers you choose, with the rights you choose. You see what an agent does, and take control with one click.
 - **Remote approvals.** sudo, a 1Password CLI prompt, a password dialog or the lock screen on the remote Mac asks your iPhone or this Mac, and Face ID or Touch ID answers it: signed approvals the remote Mac checks itself, or a click or password the JetKVM types for that one approval (BlitzKVM firmware).
+- **On the iPhone.** The computers behind your JetKVMs, to look after or to work on: a trackpad under your thumbs, the computer's own keys, and on a half-folded iPhone Duo a small laptop ([below](#on-the-iphone)).
 - **Device Settings.** One sheet per device: its addresses and display, and firmware, password and Tailscale on the JetKVM, each with one button.
 - **Updates itself.** From signed, notarized GitHub releases, after asking or on its own when you quit.
 
@@ -139,6 +140,18 @@ With the BlitzKVM firmware (0.5.9-fork.10 or later; the picture of the screen fr
 - **Devices:** this Mac pairs your iPhone with a QR code (Settings › Approvals); the iPhone gets requests and answers them through the relay. While the iPhone waits it shows its ID, and the Mac shows the ID of each device asking to join: compare them before you add it. A code works for 5 minutes and stops working when you close the sheet. Owners (the first Mac, and the devices it makes owners) add and remove approvers; a removed one can't approve anything, also not on a JetKVM that missed the removal, once the remote Mac has seen it. A change the JetKVM didn't get (it was offline) goes again once BlitzKVM reaches it, and Settings says so meanwhile. After a Face ID change the iPhone's keys stop working: Settings › This iPhone › Reset Keys makes new ones, and you pair it again.
 - **The relay** is a small Cloudflare Worker (`relay/`) that holds the Apple push key and passes sealed boxes between the JetKVM and your devices; it never sees a request's contents or a password. Its URL (https; http only for a relay on this Mac) goes into Settings › Approvals; without one, only Macs that reach the JetKVM directly (LAN or tailnet) get requests. It takes enrollments only for a pairing the JetKVM announced, and limits pushes (360 an hour per JetKVM, 2000 a day per iPhone, alerts beyond 12 a minute arrive quietly); [`relay/README.md`](relay/README.md) has the endpoints, limits and deploy steps.
 
+### On the iPhone
+
+The iPhone app ([`ios/`](ios/README.md), iOS 18 or later) shows and controls the same computers, and approves requests. It isn't released yet: build it with Xcode.
+
+- **Add a computer:** right-click a device on the Mac, choose **Add to iPhone…** and scan the code, which brings all its addresses but no password. Or pick a JetKVM found nearby (firmware 0.5.11 or later), or enter an address.
+- **Pointer:** upright, tap the picture where you mean, or use the trackpad below it. Sideways the picture itself is the trackpad (More › Touch in Full Screen changes that). Tap to click, hold for a right click, hold and slide to drag; two fingers scroll or, tapped, right-click; pinch zooms; three fingers swiped open Mission Control and switch Spaces (Task View and its like on a PC).
+- **Keyboard:** iOS's keyboard, with Escape, Tab, modifiers, arrows and, behind fn, the function keys above it. It types with the computer's layout, umlauts and symbols included. Tap a modifier to hold it for the next key, twice to keep it. The pencil opens a line to write in first, with autocorrection and dictation; **Type** sends it, **Type ⏎** presses Return too. Where there is room (560 points) you get the computer's own keyboard instead.
+- **iPhone Duo:** half-folded, the screen stands above the hinge, and the computer's keyboard and a trackpad with two buttons lie below it.
+- **Display Size** (More) gives the computer a display that is readable on the phone, by its EDID as Match Window does. The original comes back when you disconnect, or at the next connection if the iPhone lost it before.
+- **One session per JetKVM:** connecting ends another one, and the app says so when someone else takes over. In the background the session goes on for about 20 seconds; after 10 minutes away the app asks before it connects again.
+- **Not in it:** firmware, agents, virtual media, the serial console and clipboard sync. Those stay on the Mac.
+
 ### AI agents
 
 Agents see and operate the computers behind your JetKVMs through the Model Context Protocol (MCP): the tools of the JetKVM's own MCP server, for all your JetKVMs at once. It needs firmware 0.5.12 or later, JetKVM's own or BlitzKVM's.
@@ -193,6 +206,7 @@ Install it from Device Settings › JetKVM (one button; the previous build stays
 - **Passwords** live in the login keychain.
 - **AI agents** (optional): each connection has a token of its own on each JetKVM, limited to its role by the JetKVM itself. Tokens are in the login keychain, never in an agent's configuration, and leave this Mac only over Tailscale, over https with the pinned certificate, or after the JetKVM proved that it knows the token.
 - **Installs from Device Settings** turn on Developer Mode on the device and add the app's own SSH key (`~/Library/Application Support/BlitzKVM/SSH/`) to it, keeping any others.
+- **The iPhone app** keeps passwords in its keychain, for this iPhone alone and never in a backup. A new address for a saved computer, from a code or found nearby, costs its stored password: you enter it again before it goes there. A link never adds anything by itself. The last picture of each screen is stored only while the iPhone is unlocked, outside backups; Settings turns that off.
 - **Browser access off** (optional, BlitzKVM firmware with the switch): the device refuses every web browser, so other websites can't reach it through yours; only apps like this one connect. JetKVM's own firmware ignores the setting.
 - **Remote approvals** (optional, BlitzKVM firmware): every request is signed by the remote Mac's root daemon and the JetKVM (and so is the picture of the screen that comes with it), every decision by an approver's Secure Enclave key; the remote Mac checks decisions itself against a roster only your owner devices can sign. Messages to and from your devices are sealed (HPKE) end to end, through the relay too; the relay (Cloudflare) learns only which devices talk to which JetKVM and when. A typed password travels encrypted to a key made for that one request, and is typed only into a window the remote Mac's root daemon checked (1Password, macOS's own password dialogs, the lock screen). Browsers can't reach the broker.
 - **Clipboard sync** (optional, BlitzKVM firmware with the USB link): the remote Mac accepts the app's clipboard key (`~/Library/Application Support/BlitzKVM/SSH/clipboard_ed25519`) only from the JetKVM's end of the USB link, and the app pins the remote Mac's SSH host key at setup. The session is SSH end to end, so the JetKVM relays it without seeing the clipboard. Items a password manager marks as private aren't synced.
@@ -219,8 +233,10 @@ The rest of this README is for contributors, human or agent. [`AGENTS.md`](AGENT
 | `pkg/emulator`, `test/emulator-serve` | A firmware-faithful fake JetKVM (behaves like firmware 0.5.9) and its CLI, so everything can be tested without hardware. |
 | `approval/` | Remote approvals' protocol (`PROTOCOL.md`), a Go module of its own (MIT; the firmware builds it with Go 1.26): `wire` (envelopes, HPKE boxes, rosters, asks, decisions) and `broker` (the broker the firmware and the emulator run). `testdata/vectors.json` pins the protocol for Swift and TypeScript. |
 | `apple/ApprovalKit` | The protocol in Swift for the app, the iOS app and the remote daemon: keys (Secure Enclave), the password vault, the approver's state (`ApprovalCenter`) and its WebSockets, and how a request reads on the Mac and the iPhone (`ApprovalSummary`). |
+| `apple/RemoteControlKit` | The iPhone app's logic without its views: gestures, zoom, the session's layout, the computer's keys and what they type (`Resources/typing-*.json` are generated). |
+| `cmd/blitzkvm-mobile` | The engine as a C library, for the iPhone app, which can't launch a helper. |
 | `remote/` | What runs on the remote Mac: `blitzkvm-remote` (root daemon, GUI agent, `confirm`), the sudo plugin's PAM shim (C) and the install scripts. |
-| `ios/` | The iPhone app (approver; FMD Labs team). |
+| `ios/` | The iPhone app: remote control and approvals (FMD Labs team). It compiles the Mac app's decoder, renderer, audio player and engine client as they are. |
 | `relay/` | The relay: a Cloudflare Worker with a Durable Object per JetKVM, APNs pushes; deployed by the owner. |
 | `third_party/openh264-go` | Vendored OpenH264 bindings with static libraries (cgo), wired in by a `replace` in `go.mod`; used by the emulator and tests, never by the app. |
 | `tools/` | Latency probe, quality bench, the text upscaler's training and the approvals test rig (each with a README). |
@@ -248,11 +264,13 @@ Run root targets from the repository root and macOS targets with `make -C macos 
 | `make vet` / `make vulncheck` | `go vet`; govulncheck |
 | `make generate` | Regenerates the enumer files (`*_enums.go`) |
 | `make generate-check` | Regenerates, then fails if `git diff` is not empty, so it also fails on any uncommitted change |
-| `make check` | What CI runs (`.github/workflows/ci.yml`): vet, generate-check, race tests, timing tests, govulncheck, OpenH264 tests, Swift tests |
+| `make check` | What CI runs (`.github/workflows/ci.yml`): vet, generate-check, race tests, timing tests, govulncheck, OpenH264 tests, Swift tests (the iPhone app's kit and the Mac app's) |
 | `make layouts UPSTREAM=../kvm` | Regenerates `pkg/input/layouts_gen.go` from a `jetkvm/kvm` checkout up to 0.5.11 (0.5.12 moved its layouts to another format, which the generator refuses) |
+| `make typing` | Regenerates the iPhone app's typing tables, from `pkg/input`'s layouts for PCs and the ones macOS ships for Macs |
 | `make emulator` | Runs the emulator on `http://127.0.0.1:8080` (no password); `go run ./test/emulator-serve --approvals` adds D20's broker, its host link at `127.0.0.1:4023`; `--sku nanokvm-pro` reports another model |
 | `go -C approval test -race ./...` | The approval protocol and broker (run it with `GOTOOLCHAIN=go1.26.12` too: the firmware's Go) |
 | `swift test --package-path apple/ApprovalKit` | ApprovalKit, incl. the protocol vectors |
+| `swift test --package-path apple/RemoteControlKit` | The iPhone app's logic (seconds) |
 | `swift test --package-path remote/blitzkvm-remote`, `make -C remote/pam test` | The remote daemon and the sudo plugin's shim |
 | `make -C remote test`, `make -C remote test-matrix` | The remote side's tests, with its scenario matrix: prompts across screen sizes and places, 1Password's states, agent, keyboard and link conditions, on a simulated clock (about 20 s); `test-matrix` adds the long sweep |
 | `make approvals-rig-test` | The approvals test rig's own end-to-end tests (`tools/approvals-rig`), opt-in (about a minute): the rig against the emulator's broker and the remote daemon in user mode on this Mac |
@@ -280,6 +298,7 @@ Focused checks, by what you changed:
 - When you edit `pkg/emulator`, `pkg/client`, `pkg/session` or `pkg/engine`, run `go test -race -count=1 ./pkg/<package>`. If you touched video, NACK or netem code, also run `make test-timing`.
 - When you edit `macos/Sources/JetKVMCore`, run `make -C macos test`.
 - When you edit `macos/Sources/BlitzKVM`, `pkg/engineipc` or engine commands, run `make -C macos selftest` and `make -C macos selftest-extras`. If you touched video, the decoder or keyframe handling, also run `make -C macos selftest-stalls`; if you touched still refreshes (`RefreshPlanner`, `StillRefresh`, input or frame handling), `make -C macos selftest-refresh`; if you touched audio (`AudioPlayer`, `AudioJitterBuffer`, `pkg/client/audio.go`, `pkg/session/audio.go`), `make -C macos selftest-audio`; if you touched address roaming (`AddressRoaming`, the window's `roam`, address probing), `make -C macos selftest-roaming`; if you touched Match Window, full screen or how the window follows this Mac's screens (`DisplayFollower`, `matchRemoteToWindow`, `fillFullScreen`), `make -C macos selftest-fullscreen`.
+- When you edit `apple/RemoteControlKit`, run its tests; when you edit `ios/`, or one of the Mac app's files that `ios/project.yml` lists, run the iPhone app's unit tests ([`ios/README.md`](ios/README.md#build-and-sign)).
 - When you touch updates (`Updater.swift`, the `SU…` keys in `Info.plist.in`, Sparkle's version, `scripts/release.sh`), run `make -C macos selftest-update`.
 - When you add or update a Go module the helper links, or bump a bundled firmware build, run `make -C macos licenses` and check that it succeeds (it fails on a module without a license file).
 - Before you push, run `make check` (or its steps individually while the tree is dirty, since `generate-check` needs a clean tree).
@@ -317,7 +336,7 @@ Mandatory:
 2. **Base claims about device behaviour on the firmware source** (`jetkvm/kvm` at the release you target, for example tag `release/0.5.12`, and [wottpal/kvm](https://github.com/wottpal/kvm) for the BlitzKVM build, whose `FORK.md` › Base names its upstream release), with file references. When the emulator and firmware disagree, fix the emulator to match the firmware; never shape the emulator around the client.
 3. **Change the engine IPC on both sides at once:** `pkg/engineipc/engineipc.go` and `macos/Sources/JetKVMCore/EngineProtocol.swift`.
 4. **No firmware on hardware it wasn't built for.** Every build in `Firmware.json` names its `models`; keep the model and processor checks in front of an install (`DeviceModel`, `installFirmware`). What a device can do comes from `getFirmwareFeatures`, never from its model. Before you write code for another device, read [docs/DEVICES.md](docs/DEVICES.md): the JetKVM stays the only supported one until a real device has been tested.
-5. **Do not edit generated files by hand:** `*_enums.go` (run `make generate`) and `pkg/input/layouts_gen.go` (run `make layouts UPSTREAM=…`). `pkg/emulator/params.go` mirrors upstream `rpcHandlers` parameter lists for release 0.5.9; it was extracted with a one-off script that is not committed, so update it from upstream `jsonrpc.go` when targeting a new firmware.
+5. **Do not edit generated files by hand:** `*_enums.go` (run `make generate`), `pkg/input/layouts_gen.go` (run `make layouts UPSTREAM=…`) and `typing-*.json` (run `make typing`). `pkg/emulator/params.go` mirrors upstream `rpcHandlers` parameter lists for release 0.5.9; it was extracted with a one-off script that is not committed, so update it from upstream `jsonrpc.go` when targeting a new firmware.
 6. **Regi** (AGPL-3.0, another JetKVM client) is learn-only: never read its source while implementing, and never copy from it.
 7. **Security changes need an attack test.** When you change identity checks, TLS pinning or credential handling, add a test that plays the attacker (see `pkg/session/tls_test.go`, where an intercepting proxy must not receive the password) and confirm it fails without your fix.
 8. **Never commit credentials:** no signing identities, private keys, passwords or API keys. Notarization uses the account signed into Xcode.
