@@ -11,7 +11,7 @@ import UIKit
 final class RemoteSession: Identifiable {
     /// What the picture waits for, in words, with what can be done about it.
     struct Notice: Equatable {
-        enum Action: Equatable { case reconnect, wake, trustCertificate }
+        enum Action: Equatable { case reconnect, wake, password, trustCertificate }
         var title: String
         var detail: String
         var symbol: String
@@ -250,6 +250,8 @@ final class RemoteSession: Identifiable {
     func submit(password: String) {
         unverifiedPassword = password
         needsPassword = false
+        // A second wrong one is news again.
+        snapshot = SessionSnapshot(Phase: "connecting", Status: "")
         notice = connecting
         connect()
     }
@@ -261,6 +263,7 @@ final class RemoteSession: Identifiable {
             notice = waitReason()
             find()
         case .wake: wake()
+        case .password: needsPassword = true
         case .trustCertificate:
             device.certificateSHA256 = nil
             saveDevice()
@@ -313,7 +316,7 @@ final class RemoteSession: Identifiable {
             return Notice(title: "In use elsewhere", detail: "Another app or browser took over \(name). Connecting again ends that session.",
                           symbol: "person.2.fill", busy: false, action: .reconnect)
         case "auth_failed":
-            guard snapshot.Status.contains("locked") else { return needsPassword ? nil : Notice(title: "Password needed", detail: "\(name) asks for its password.", symbol: "lock.fill", busy: false, action: .reconnect) }
+            guard snapshot.Status.contains("locked") else { return needsPassword ? nil : Notice(title: "Password needed", detail: "\(name)'s JetKVM asks for its password.", symbol: "lock.fill", busy: false, action: .password) }
             return Notice(title: "Too many wrong passwords", detail: snapshot.Status.prefix(1).uppercased() + snapshot.Status.dropFirst() + ".",
                           symbol: "lock.fill", busy: false, action: .reconnect)
         default:
@@ -343,7 +346,14 @@ final class RemoteSession: Identifiable {
     }
 
     private func pictureArrived(_ size: CGSize) {
-        if !hasPicture { hasPicture = true }
+        if !hasPicture {
+            hasPicture = true
+            // For the list, should the app end without a word.
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                if !ended { await keepPicture() }
+            }
+        }
         guard size != videoSize else { return }
         videoSize = size
         resizeUntil = 0
@@ -491,7 +501,13 @@ final class RemoteSession: Identifiable {
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
-    func keepPicture() async {
+    /// The app is about to leave the screen: the GPU is still at hand.
+    func aboutToLeave() {
+        guard !ended, isConnected else { return }
+        Task { await keepPicture() }
+    }
+
+    private func keepPicture() async {
         guard hasPicture, let image = await stage.thumbnail() else { return }
         computers.setPicture(image, for: device.id)
     }

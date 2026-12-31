@@ -35,7 +35,7 @@ struct SessionView: View {
         }
         .ignoresSafeArea(.keyboard)
         .background(.black)
-        .environment(\.colorScheme, .dark)
+        .preferredColorScheme(.dark)
         .statusBarHidden()
         // The Dock and the menu bar are at the picture's edges.
         .defersSystemGestures(on: .all)
@@ -52,7 +52,8 @@ struct SessionView: View {
             switch phase {
             case .background: session.leave()
             case .active: session.comeBack()
-            default: break
+            case .inactive: session.aboutToLeave()
+            @unknown default: break
             }
         }
         .onChange(of: composing) { _, on in
@@ -442,6 +443,7 @@ private struct NoticeView: View {
         switch action {
         case .reconnect: "Connect"
         case .wake: "Wake"
+        case .password: "Enter Password"
         case .trustCertificate: "Trust New Certificate"
         }
     }

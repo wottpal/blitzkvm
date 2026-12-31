@@ -86,7 +86,9 @@ private struct ComputerCard: View {
             .contentShape(.rect)
         }
         .buttonStyle(CardStyle())
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel("\(device.name), \(reach == .online ? "online" : reach == .offline ? "offline" : "checking")")
         .accessibilityHint("Opens its screen")
     }
 
@@ -102,6 +104,7 @@ private struct ComputerCard: View {
                     Image(systemName: device.profile == .pc ? "desktopcomputer" : "macmini")
                         .font(.system(size: 44, weight: .light))
                         .foregroundStyle(.white.opacity(0.4))
+                        .accessibilityHidden(true)
                 }
             }
             .clipShape(.rect(cornerRadius: 20, style: .continuous))
