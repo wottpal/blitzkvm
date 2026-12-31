@@ -138,13 +138,18 @@ public struct EngineCommand: Codable, Equatable {
     /// Keep a device reached over its own Tailscale on the tunnel: no public
     /// STUN servers, no direct path (connect).
     public var noDirectPath: Bool?
+    /// Keys and pointer frames reach only the session named with
+    /// "acceptInput" by its `connectedAt` (connect).
+    public var gateInput: Bool?
+    public var connectedAt: Int64?
 
     public init(id: Int64? = nil, cmd: String, baseURL: String? = nil, password: String? = nil,
                 deviceID: String? = nil, certSHA256: String? = nil, offerH265: Bool? = nil, autoQuality: Bool? = nil,
                 qualityLevel: String? = nil, method: String? = nil,
                 params: JSONValue? = nil, text: String? = nil, delay: Int? = nil, path: String? = nil, target: Int64? = nil,
                 paused: Bool? = nil, oldPassword: String? = nil, clientRefresh: Bool? = nil,
-                audio: Bool? = nil, enableDeviceAudio: Bool? = nil, noDirectPath: Bool? = nil) {
+                audio: Bool? = nil, enableDeviceAudio: Bool? = nil, noDirectPath: Bool? = nil,
+                gateInput: Bool? = nil, connectedAt: Int64? = nil) {
         self.id = id
         self.oldPassword = oldPassword
         self.cmd = cmd
@@ -166,6 +171,8 @@ public struct EngineCommand: Codable, Equatable {
         self.audio = audio
         self.enableDeviceAudio = enableDeviceAudio
         self.noDirectPath = noDirectPath
+        self.gateInput = gateInput
+        self.connectedAt = connectedAt
     }
 }
 
@@ -244,6 +251,8 @@ public struct SessionSnapshot: Decodable, Equatable {
     public var SerialConsoleError: String?
     /// Tells sessions apart (Unix nanoseconds of the connect).
     public var ConnectedAt: Int64?
+    /// The certificate authority met when a login failed.
+    public var MetCertSHA256: String?
 
     public init(Phase: String, Status: String) {
         self.Phase = Phase

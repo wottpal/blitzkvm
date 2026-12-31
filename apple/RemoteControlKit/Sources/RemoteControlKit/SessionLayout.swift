@@ -164,6 +164,6 @@ public struct SessionLayout: Equatable, Sendable {
         controls = .column(CGRect(x: x, y: y, width: barHeight, height: min(stage.maxY, size.height - safe.bottom) - y - gap))
     }
 
-    /// Square keys, a lower function row.
-    private static func keysHeight(_ width: CGFloat, atMost limit: CGFloat) -> CGFloat { min(width / 15 * 5.85, limit) }
+    /// Square keys, six rows of them.
+    private static func keysHeight(_ width: CGFloat, atMost limit: CGFloat) -> CGFloat { min(width / 15 * 6, limit) }
 }

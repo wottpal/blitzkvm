@@ -20,7 +20,9 @@ struct SessionView: View {
     @State private var composeHeight: CGFloat = 0
     @State private var askPower: RemoteSession.Power?
     @State private var password = ""
-    @AppStorage("explainedFullScreen") private var explained = false
+    /// The picture was used as a trackpad: no need to say it is one.
+    @AppStorage("knowsPictureTrackpad") private var knowsTrackpad = false
+    @AppStorage("typingScale") private var typingScale = 0.0
     @Environment(AppModel.self) private var model
     @AppStorage("touchMode") private var touchMode = PointerMode.trackpad
     @AppStorage("pointerSpeed") private var pointerSpeed = 1.0
@@ -48,10 +50,13 @@ struct SessionView: View {
         }
         .onAppear {
             session.pointer.speed = pointerSpeed
+            session.pointer.typingScale = typingScale > 0 ? typingScale : nil
+            session.pointer.onTypingScale = { typingScale = $0 }
             session.stage.capture.becomeFirstResponder()
         }
         .onDisappear {
             session.pointer.onZoom = { _ in }
+            session.pointer.onTypingScale = { _ in }
             session.pointer.onGesture = { _ in }
         }
         .sheet(item: Binding(get: { model.overSession }, set: { model.overSession = $0 })) { request in
@@ -130,7 +135,7 @@ struct SessionView: View {
     @ViewBuilder
     private func content(_ layout: SessionLayout, size: CGSize, safe: EdgeInsets) -> some View {
         ZStack(alignment: .topLeading) {
-            Stage(view: session.stage, frame: layout.stage, mode: layout.trackpad == nil ? touchMode : .direct, typing: showsKeyRow(size))
+            Stage(view: session.stage, frame: layout.stage, mode: mode(layout), typing: showsKeyRow(size))
 
             // Whatever isn't the picture is the deck: opaque, since a zoomed
             // picture runs on under it.
@@ -150,11 +155,22 @@ struct SessionView: View {
             .modifier(Dimmed(when: session.isAway))
 
             overlays(layout)
+            if showsKeyRow(size), safe.top >= 44, size.height > size.width { 
+                // A zoomed picture ends below the camera, not around it.
+                Rectangle().fill(.black).frame(width: size.width, height: safe.top)
+                NameTag(session: session).place(CGRect(x: 0, y: 0, width: size.width / 2 - 66, height: safe.top))
+            }
 
             switch layout.controls {
             case .row(let r): controls(layout, size, vertical: false).place(r)
             case .column(let r): controls(layout, size, vertical: true).place(r)
             case .none: EmptyView()
+            }
+            if explains(layout, size), case .column(let r) = layout.controls {
+                // The strip across from the controls has the camera in its
+                // middle.
+                PictureHint(session: session, vertical: true, known: $knowsTrackpad)
+                    .place(CGRect(x: size.width - r.maxX - 12, y: size.height - safe.bottom - 130, width: r.width + 24, height: 122))
             }
 
             if showsKeyRow(size) {
@@ -175,14 +191,19 @@ struct SessionView: View {
         // The one place that decides which keyboard is up: also when the
         // iPhone is turned or folded.
         .onChange(of: keyboardShown && usesSystem(size), initial: true) { _, on in session.stage.capture.showsKeyboard = on }
-        .onChange(of: layout.trackpad == nil && !showsKeyRow(size) && touchMode == .trackpad && session.hasPicture, initial: true) { _, on in
-            guard on, !explained else { return }
-            explained = true
-            session.show("Slide anywhere to move the pointer, tap to click", for: 5)
-        }
     }
 
     private func showsKeyRow(_ size: CGSize) -> Bool { composing || keyboardShown && usesSystem(size) }
+
+    /// With a trackpad below it, the picture is touched where one means.
+    private func mode(_ layout: SessionLayout) -> PointerMode {
+        session.relativePointer ? .trackpad : layout.trackpad == nil ? touchMode : .direct
+    }
+
+    /// Whether to say that the picture is the trackpad here.
+    private func explains(_ layout: SessionLayout, _ size: CGSize) -> Bool {
+        layout.trackpad == nil && !showsKeyRow(size) && touchMode == .trackpad && !knowsTrackpad && session.isConnected && session.hasPicture
+    }
 
     private func deckTop(_ layout: SessionLayout, _ size: CGSize) -> CGFloat? {
         layout.stage.maxY < size.height - 1 ? layout.stage.maxY : nil
@@ -216,7 +237,8 @@ struct SessionView: View {
         arrangement {
             ControlButton(symbol: "xmark", label: "Disconnect", action: close)
             SessionTitle(session: session, vertical: vertical)
-                .frame(maxWidth: vertical ? nil : .infinity, maxHeight: vertical ? .infinity : nil, alignment: vertical ? .top : .leading)
+                .frame(maxWidth: vertical || explains(layout, size) ? nil : .infinity, maxHeight: vertical ? .infinity : nil, alignment: vertical ? .top : .leading)
+            if !vertical, explains(layout, size) { PictureHint(session: session, vertical: false, known: $knowsTrackpad) }
             Group {
                 ZoomButton(session: session)
                 ShortcutsMenu(session: session) { ControlFace(symbol: "command") }
@@ -380,6 +402,58 @@ private struct SessionTitle: View {
     }
 }
 
+/// While typing, the session's title is under the keyboard: whose keys
+/// these are stands beside the camera then, where the clock used to be.
+private struct NameTag: View {
+    let session: RemoteSession
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Circle().fill(session.isConnected ? Color.green : .orange).frame(width: 7, height: 7)
+            Text(session.device.name).font(.footnote.weight(.semibold)).lineLimit(1)
+        }
+        .padding(.leading, 26)
+        .padding(.top, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(session.device.name), \(session.isConnected ? "connected" : "not connected")")
+        .allowsHitTesting(false)
+    }
+}
+
+/// Where the picture itself is the trackpad: said until it has been used so,
+/// beside the picture.
+private struct PictureHint: View {
+    let session: RemoteSession
+    let vertical: Bool
+    @Binding var known: Bool
+
+    var body: some View {
+        Group {
+            if vertical {
+                VStack(spacing: 8) {
+                    Image(systemName: GestureHint.move.symbol).font(.title3)
+                    Text("Slide on the picture to move, tap to click").font(.caption2.weight(.medium)).multilineTextAlignment(.center).minimumScaleFactor(0.8)
+                }
+                .frame(maxHeight: .infinity, alignment: .bottom)
+            } else {
+                Label("Slide on the picture to move, tap to click", systemImage: GestureHint.move.symbol)
+                    .font(.subheadline)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .foregroundStyle(.white.opacity(0.75))
+        .dynamicTypeSize(...DynamicTypeSize.large)
+        .allowsHitTesting(false)
+        .transition(.opacity)
+        .onAppear {
+            session.pointer.onGesture = { if $0 == .move { withAnimation(.easeOut(duration: 0.4)) { known = true } } }
+        }
+    }
+}
+
 /// A surface for the pointer, with its gestures explained until they've
 /// been used.
 private struct TrackpadPanel: View {
@@ -527,7 +601,7 @@ private struct Pill: View {
     var body: some View {
         HStack(spacing: 8) {
             if let symbol { Image(systemName: symbol) }
-            Text(text).monospacedDigit()
+            Text(text).monospacedDigit().multilineTextAlignment(.center)
         }
         .font(.subheadline.weight(.medium))
         .padding(.horizontal, 14)
@@ -543,18 +617,18 @@ private struct ApprovalBanner: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        if let approvals = model.session, let broker = session.brokerID {
-            Watcher(approvals: approvals, center: approvals.center, broker: broker) { model.overSession = $0 }
+        if let approvals = model.session {
+            Watcher(session: session, approvals: approvals, center: approvals.center) { model.overSession = $0 }
         }
     }
 
     private struct Watcher: View {
+        let session: RemoteSession
         let approvals: ApproverSession
         @ObservedObject var center: ApprovalCenter
-        let broker: String
         let open: (OpenRequest) -> Void
 
-        private var pending: OpenRequest? { center.requests.first { $0.brokerID == broker && $0.isPending && approvals.sent[$0.id] == nil } }
+        private var pending: OpenRequest? { center.requests.first { session.asks($0) && $0.isPending && approvals.sent[$0.id] == nil } }
 
         var body: some View {
             Group {

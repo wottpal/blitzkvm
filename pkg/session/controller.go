@@ -69,6 +69,10 @@ type Config struct {
 	// NoDirectPath keeps a device reached over its own Tailscale on the
 	// tunnel (see client.Config.NoDirectPath).
 	NoDirectPath bool
+	// GateInput lets input through only once AcceptInput named the running
+	// session: a client learns of a quick reconnect a moment late, and what
+	// it sent meanwhile was meant for the session before.
+	GateInput bool
 	// OfferH265 lets the device stream H.265; only for consumers that can
 	// decode it (see client.Config.OfferH265).
 	OfferH265 bool
@@ -139,6 +143,9 @@ type Snapshot struct {
 	// client that holds input for one must not send it to the next, however
 	// quickly that followed.
 	ConnectedAt int64
+	// MetCertSHA256 is the certificate authority met when a login failed: a
+	// client that asks for the password then holds the device to it.
+	MetCertSHA256 string
 	// AutoQuality is on when the quality follows the link; QualityLevel
 	// names the current rung of the ladder.
 	AutoQuality  bool
@@ -180,7 +187,9 @@ type Controller struct {
 	// audio is Config.Audio as SetAudio left it (read for every packet);
 	// audioTurnedOn is set once the controller tried to turn the device's
 	// audio on, which it does at most once.
-	audio         atomic.Bool
+	audio atomic.Bool
+	// inputFor is the session AcceptInput named (Config.GateInput).
+	inputFor      int64
 	audioTurnedOn bool
 
 	pasteMu     sync.Mutex
@@ -835,7 +844,7 @@ func (c *Controller) UploadStorageFileContext(ctx context.Context, path string, 
 }
 
 func (c *Controller) SendKeypress(key byte, press bool) error {
-	current := c.clientIfConnected()
+	current := c.clientForInput()
 	if current == nil {
 		return errors.New("client not connected")
 	}
@@ -844,7 +853,7 @@ func (c *Controller) SendKeypress(key byte, press bool) error {
 
 func (c *Controller) SendAbsPointer(x, y int32, buttons byte) error {
 	log := logging.Subsystem("session")
-	current := c.clientIfConnected()
+	current := c.clientForInput()
 	if current == nil {
 		err := errors.New("client not connected")
 		log.Debug().Err(err).Int32("x", x).Int32("y", y).Uint8("buttons", buttons).Msg("failed to send absolute pointer")
@@ -860,7 +869,7 @@ func (c *Controller) SendAbsPointer(x, y int32, buttons byte) error {
 // SendRelMouse sends a relative move; large deltas are split, not clamped.
 func (c *Controller) SendRelMouse(dx, dy int, buttons byte) error {
 	log := logging.Subsystem("session")
-	current := c.clientIfConnected()
+	current := c.clientForInput()
 	if current == nil {
 		err := errors.New("client not connected")
 		log.Debug().Err(err).Int("dx", dx).Int("dy", dy).Uint8("buttons", buttons).Msg("failed to send relative mouse")
@@ -894,7 +903,7 @@ func (c *Controller) RequestKeyframe() {
 }
 
 func (c *Controller) SendWheel(wheelY, wheelX int8) error {
-	current := c.clientIfConnected()
+	current := c.clientForInput()
 	if current == nil {
 		return errors.New("client not connected")
 	}

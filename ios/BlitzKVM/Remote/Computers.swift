@@ -9,6 +9,8 @@ struct ComputerPreferences: Codable, Equatable {
     /// The JetKVM's approval broker, learned while connected: its requests
     /// are this computer's.
     var brokerID: String?
+    /// And the computer it guards, by its daemon's key.
+    var targetID: String?
     /// The display's EDID before Fit to iPhone changed it, until it's back.
     var originalEDID: String?
     var lastPicture: Date?
@@ -46,10 +48,10 @@ final class Computers {
     }
 
     func device(_ id: String) -> Device? { devices.first { $0.id == id } }
-    /// The computer behind an approval broker, where that's certain: each
-    /// JetKVM names its own.
-    func device(broker: String) -> Device? {
-        let found = devices.filter { preferences[$0.id]?.brokerID == broker }
+    /// The computer a request is about: the one whose JetKVM named this
+    /// broker and this target when it was last connected. None if two did.
+    func device(broker: String, target: String) -> Device? {
+        let found = devices.filter { preferences[$0.id]?.brokerID == broker && preferences[$0.id]?.targetID == target }
         return found.count == 1 ? found[0] : nil
     }
 
@@ -69,17 +71,17 @@ final class Computers {
     /// for one from a link (`trusted` false): that becomes an entry of its
     /// own. Nobody can vouch for an address before its JetKVM has logged us
     /// in, so a new one costs the stored password: it's asked for again.
-    func add(_ new: Device, trusted: Bool) -> Device {
+    /// Nil when it couldn't be saved.
+    func add(_ new: Device, trusted: Bool) -> Device? {
         guard trusted, var known = existing(deviceID: new.deviceID, addresses: new.addresses) else {
-            save(new)
-            return new
+            return save(new) ? new : nil
         }
         let had = Set(known.addresses.map { $0.lowercased() }), before = account(of: known), password = Keychain.password(account: before)
         let isNew = new.addresses.contains { !had.contains($0.lowercased()) }
         known.addresses = new.addresses + known.addresses.filter { a in !new.addresses.contains { $0.lowercased() == a.lowercased() } }
         known.certificateSHA256 = known.certificateSHA256 ?? new.certificateSHA256
         known.deviceID = known.deviceID ?? new.deviceID
-        save(known)
+        guard save(known) else { return nil }
         if isNew || before != account(of: known) { Keychain.deletePassword(account: before) }
         if !isNew, let password { Keychain.setPassword(password, account: account(of: known)) }
         return known
@@ -95,9 +97,10 @@ final class Computers {
     func learned(deviceID: String, for id: String) {
         guard var device = device(id), device.deviceID == nil else { return }
         let before = account(of: device), password = Keychain.password(account: before)
-        if devices.contains(where: { $0.id != id && $0.deviceID == deviceID }) { update(id) { $0.keepsOwnPassword = true } }
+        // First the note that it isn't the other's password, then the ID.
+        if devices.contains(where: { $0.id != id && $0.deviceID == deviceID }), !update(id, { $0.keepsOwnPassword = true }) { return }
         device.deviceID = deviceID
-        save(device)
+        guard save(device) else { return }
         let after = account(of: device)
         if before != after, let password {
             Keychain.setPassword(password, account: after)
@@ -105,40 +108,57 @@ final class Computers {
         }
     }
 
-    func save(_ device: Device) {
+    /// False when it couldn't be written: then all stays as it was.
+    @discardableResult
+    func save(_ device: Device) -> Bool {
+        let old = store.device(id: device.id)
         store.upsert(device)
-        write()
+        if write() { return true }
+        if let old { store.upsert(old) } else { store.remove(id: device.id) }
+        return false
     }
 
-    func remove(_ device: Device) {
+    @discardableResult
+    func remove(_ device: Device) -> Bool {
         let account = account(of: device)
         store.remove(id: device.id)
+        guard write() else {
+            store.load()
+            return false
+        }
         if !store.uses(credentialAccount: account) || account == device.id { Keychain.deletePassword(account: account) }
         try? FileManager.default.removeItem(at: pictureURL(device.id))
         pictures[device.id] = nil
         preferences[device.id] = nil
         reach[device.id] = nil
-        writePreferences()
-        write()
+        writePreferences(preferences)
+        return true
     }
 
-    private func write() {
-        do { try store.save() } catch { AppLog.log("devices.json: \(error.localizedDescription)") }
+    private func write() -> Bool {
+        do { try store.save() } catch {
+            AppLog.log("devices.json: \(error.localizedDescription)")
+            return false
+        }
         devices = Self.sorted(store.devices)
+        return true
     }
 
-    /// False when it couldn't be written.
+    /// False when it couldn't be written: then nothing changed.
     @discardableResult
     func update(_ id: String, _ change: (inout ComputerPreferences) -> Void) -> Bool {
         var p = preferences[id] ?? ComputerPreferences()
         change(&p)
         guard p != preferences[id] else { return true }
-        preferences[id] = p
-        return writePreferences()
+        var all = preferences
+        all[id] = p
+        guard writePreferences(all) else { return false }
+        preferences = all
+        return true
     }
 
     @discardableResult
-    private func writePreferences() -> Bool {
+    private func writePreferences(_ preferences: [String: ComputerPreferences]) -> Bool {
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try JSONEncoder().encode(preferences).write(to: folder.appendingPathComponent("phone.json"), options: [.atomic, .completeFileProtectionUnlessOpen])

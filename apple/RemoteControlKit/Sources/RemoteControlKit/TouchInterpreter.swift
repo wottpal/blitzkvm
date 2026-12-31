@@ -302,6 +302,8 @@ public struct TouchInterpreter: Sendable {
             axis = abs(d.height) >= abs(d.width) ? .vertical : .horizontal
             return [.scroll(by: axis == .vertical ? CGSize(width: 0, height: d.height) : CGSize(width: d.width, height: 0), from: f.start)]
         }
+        // Some lifted already: the rest can only show it was no tap.
+        if fingers.count < min(count, 3), fingers.values.contains(where: { distance($0.start, $0.now) >= tuning.tapSlop }) { moved = true }
         if count == 2 {
             guard fingers.count == 2 else { return [] }
             let oldSpread = spread, start = startMiddle

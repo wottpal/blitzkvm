@@ -190,6 +190,11 @@ func (e *Engine) command(cmd engineipc.Command) error {
 			err = c.CancelPaste()
 		}
 		e.reply(cmd.ID, err, "")
+	case "acceptInput":
+		if c := e.controller(); c != nil {
+			c.AcceptInput(cmd.ConnectedAt)
+		}
+		e.reply(cmd.ID, nil, "")
 	case "ping":
 		e.reply(cmd.ID, nil, "")
 	case "requestKeyframe":
@@ -410,6 +415,7 @@ func (e *Engine) startSession(baseURL string, cmd engineipc.Command) {
 		Audio:             cmd.Audio,
 		EnableDeviceAudio: cmd.EnableDeviceAudio,
 		NoDirectPath:      cmd.NoDirectPath,
+		GateInput:         cmd.GateInput,
 	})
 	e.mu.Lock()
 	e.ctrl = ctrl

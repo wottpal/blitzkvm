@@ -131,7 +131,8 @@ type Command struct {
 	// and hostLinkRun (a command run on the remote Mac over clipboard sync's
 	// login: Params user, privateKeyPath, hostKey, command, stdin (bytes,
 	// base64 in JSON), timeout (seconds); Result {stdout, stderr, exitCode};
-	// the remote approvals installer uses it).
+	// the remote approvals installer uses it), and acceptInput (ConnectedAt:
+	// lets input through to the session that began then; see GateInput).
 	Cmd      string `json:"cmd"`
 	BaseURL  string `json:"baseURL,omitempty"`
 	Password string `json:"password,omitempty"`
@@ -168,6 +169,12 @@ type Command struct {
 	// NoDirectPath keeps a device reached over its own Tailscale on the
 	// tunnel: no public STUN servers (connect; see client.Config).
 	NoDirectPath bool `json:"noDirectPath,omitempty"`
+	// GateInput: keys and pointer frames reach only the session the app
+	// named with acceptInput, by its snapshot's ConnectedAt. What it sent
+	// for the one before, not knowing of a quick reconnect yet, is dropped
+	// (connect; see session.Config.GateInput).
+	GateInput   bool  `json:"gateInput,omitempty"`
+	ConnectedAt int64 `json:"connectedAt,omitempty"`
 }
 
 // Event is a JSON message from the engine. Type "snapshot" carries the

@@ -186,6 +186,16 @@ private struct Hand {
         h.up(0, p(60, 300), 0.5)
         #expect(h.actions.isEmpty)
     }
+
+    /// Lifted at once, one finger still sliding: no tap either.
+    @Test(arguments: [2, 3]) func aFingerThatSlidesOnIsNoTap(count: Int) {
+        var h = Hand(.trackpad)
+        for i in 0..<count { h.down(i, p(CGFloat(i) * 60, 300), Double(i) * 0.01) }
+        for i in 1..<count { h.up(i, p(CGFloat(i) * 60, 300), 0.08) }
+        h.move([0: p(60, 300)], 0.15)
+        h.up(0, p(60, 300), 0.2)
+        #expect(h.actions.isEmpty)
+    }
 }
 
 @Suite struct DirectTests {
@@ -284,6 +294,15 @@ private extension Array where Element: Comparable {
 }
 
 @Suite struct ModifierTests {
+    /// ⌘C typed fast: Command is up before C is, and the next key is plain.
+    @Test func aModifierUsedWithAKeyIsNoTap() {
+        var m = ModifierKeys()
+        _ = m.down(.command, at: 0)
+        m.use()
+        #expect(m.up(.command, at: 0.1) == [.init(0xE3, false)])
+        #expect(m[.command] == .off)
+    }
+
     @Test func aTapHoldsItForOneKey() {
         var m = ModifierKeys()
         #expect(m.down(.command, at: 0) == [.init(0xE3, true)])

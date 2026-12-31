@@ -50,6 +50,7 @@ final class RemoteKeyboard {
     func press(_ usage: UInt8) {
         guard isLive, usage != 0 else { return }
         onInput()
+        modifiers.use()
         enqueue([.key(usage, true)])
     }
 
@@ -125,6 +126,11 @@ final class RemoteKeyboard {
         // Only what takes longer than a moment shows its progress.
         if count > 60 || progress != nil { progress = (progress?.typed ?? 0, (progress?.total ?? 0) + count) }
         enqueue(steps)
+    }
+
+    /// The characters the remote's layout has no keys for.
+    func missing(in text: String) -> [Character] {
+        text.reduce(into: []) { if table.strokes(for: $1) == nil, !$0.contains($1) { $0.append($1) } }
     }
 
     /// What changed in the text field: deletions, then text.

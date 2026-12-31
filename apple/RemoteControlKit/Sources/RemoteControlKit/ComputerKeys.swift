@@ -34,8 +34,6 @@ public struct ComputerKeys: Sendable {
     public struct Row: Identifiable, Sendable {
         public var id: Int
         public var keys: [Key]
-        /// Of a letter row's.
-        public var height: CGFloat = 1
     }
 
     public static let units: CGFloat = 15
@@ -51,13 +49,13 @@ public struct ComputerKeys: Sendable {
         let (corner, beside): (UInt8, UInt8) = !iso ? (0x35, 0x64) : system == .mac ? (0x64, 0x35) : (0x35, 0x64)
         func characters(_ usages: [UInt8]) -> [(Cap, CGFloat)] { usages.map { (.character($0), 1) } }
         func letters(_ from: String) -> [UInt8] { from.utf8.map { $0 - 97 + 4 } }
-        func row(_ id: Int, _ caps: [(Cap, CGFloat)], height: CGFloat = 1) -> Row {
+        func row(_ id: Int, _ caps: [(Cap, CGFloat)]) -> Row {
             var x: CGFloat = 0
             let total = caps.reduce(0) { $0 + $1.1 }, stretch = Self.units / total
             return Row(id: id, keys: caps.enumerated().map { i, cap in
                 defer { x += cap.1 * stretch }
                 return Key(id: "\(id).\(i)", cap: cap.0, x: x, width: cap.1 * stretch)
-            }, height: height)
+            })
         }
 
         var functions: [(Cap, CGFloat)] = [(.named(HID.escape, "esc"), 1.25)]
@@ -65,7 +63,7 @@ public struct ComputerKeys: Sendable {
         functions.append((.symbol(HID.delete, "delete.forward", "Forward Delete"), 1.25))
         let digits: [UInt8] = Array(0x1E...0x27) + [0x2D, 0x2E]
         rows = [
-            row(0, functions, height: 0.85),
+            row(0, functions),
             row(1, characters([corner] + digits) + [(.symbol(HID.backspace, "delete.backward", "Delete"), 2)]),
             row(2, [(.symbol(HID.tab, "arrow.right.to.line", "Tab"), 1.5)] + characters(letters("qwertyuiop") + [0x2F, 0x30])
                 + [(.character(0x31), 1.5)]),
@@ -77,7 +75,7 @@ public struct ComputerKeys: Sendable {
         // Windows keyboards have Ctrl, Windows, Alt; Macs Control, Option,
         // Command.
         let left: [ModifierKeys.Key] = system == .mac ? [.control, .option, .command] : [.control, .command, .option]
-        let right: [ModifierKeys.Key] = system == .mac ? [.command, .option] : [.option, .control]
+        let right: [ModifierKeys.Key] = system == .mac ? [.command, .option] : [.altGr, .control]
         let arrows: [(Cap, CGFloat)] = [(.symbol(HID.left, "arrow.left", "Left"), 1), (.symbol(HID.down, "arrow.down", "Down"), 1),
                                         (.symbol(HID.up, "arrow.up", "Up"), 1), (.symbol(HID.right, "arrow.right", "Right"), 1)]
         rows.append(row(5, left.map { (.modifier($0), 1.2) } + [(.named(HID.space, ""), 5)] + right.map { (.modifier($0), 1.2) } + arrows))
@@ -86,14 +84,9 @@ public struct ComputerKeys: Sendable {
     /// Every key's frame in a keyboard of `size`, `gap` between them.
     public func frames(in size: CGSize, gap: CGFloat) -> [(key: Key, frame: CGRect)] {
         let unit = (size.width + gap) / Self.units
-        let line = (size.height + gap) / rows.reduce(0) { $0 + $1.height }
-        var y: CGFloat = 0
-        return rows.flatMap { row -> [(Key, CGRect)] in
-            defer { y += row.height * line }
-            let height = row.height * line
-            return row.keys.map { key in
-                (key, CGRect(x: key.x * unit, y: y, width: key.width * unit - gap, height: height - gap))
-            }
+        let line = (size.height + gap) / CGFloat(rows.count)
+        return rows.flatMap { row in
+            row.keys.map { ($0, CGRect(x: $0.x * unit, y: CGFloat(row.id) * line, width: $0.width * unit - gap, height: line - gap)) }
         }
     }
 }

@@ -145,6 +145,21 @@ final class RemotePointerTests: XCTestCase {
         XCTAssertTrue(wire.pointer.isEmpty)
     }
 
+    /// Someone who wants larger text while typing gets it the next time too.
+    func testTheZoomForTypingIsRemembered() {
+        let p = pointer(), up = CGRect(x: 0, y: 0, width: 400, height: 420), down = CGRect(x: 0, y: 0, width: 400, height: 225)
+        var saved: CGFloat = 0
+        p.onTypingScale = { saved = $0 }
+        p.setStage(up, typing: true, animated: false)
+        p.handle([.touched, .zoom(by: 1.4, at: CGPoint(x: 200, y: 200)), .viewportEnded(velocity: .zero)], onPicture: true)
+        let mine = p.viewport.scale
+        XCTAssertEqual(saved, mine)
+        p.setStage(down, typing: false, animated: false)
+        p.toggleZoom() // whole again
+        p.setStage(up, typing: true, animated: false)
+        XCTAssertEqual(p.viewport.scale, mine, accuracy: 0.001)
+    }
+
     func testTypingZoomsToThePointerAndBack() {
         let p = pointer()
         p.setStage(CGRect(x: 0, y: 0, width: 400, height: 420), typing: true, animated: false)
@@ -261,6 +276,18 @@ final class RemoteKeyboardTests: XCTestCase {
         XCTAssertTrue(k.modifiers.active.isEmpty)
     }
 
+    /// ⌘A typed fast: Command comes up first, and B is a plain B.
+    func testAQuickShortcutLeavesNothingOn() {
+        let k = keyboard()
+        k.modifierDown(.command); k.press(0x04); k.modifierUp(.command); k.press(0x05); k.release(0x04); k.release(0x05)
+        XCTAssertEqual(wire.keys, ["+E3", "+04", "-E3", "+05", "-04", "-05"])
+    }
+
+    func testFindsWhatCantBeTyped() {
+        XCTAssertEqual(keyboard().missing(in: "ls 😀 → 😀"), ["😀", "→"])
+        XCTAssertTrue(keyboard().missing(in: "Grüße: ls -la | wc\n").isEmpty)
+    }
+
     func testStoppingWithAModifierOnTurnsItOff() async {
         let k = keyboard()
         k.modifierDown(.command); k.modifierUp(.command); k.modifierDown(.command); k.modifierUp(.command)
@@ -329,6 +356,20 @@ final class KeyCaptureTests: XCTestCase {
         XCTAssertEqual(edits.map(\.deletions).reduce(0, +), 1)
     }
 
+    /// The hidden text starts over after a pause; what it was is still known.
+    func testDeletingAfterAPause() async {
+        let c = KeyCapture()
+        var deleted = 0
+        c.onEdit = { deleted += $0.deletions }
+        c.typedLength = { $0 == "😀" ? 0 : 1 }
+        c.insertText("a😀")
+        try? await Task.sleep(for: .seconds(1.8))
+        c.deleteBackward()
+        XCTAssertEqual(deleted, 0)
+        c.deleteBackward()
+        XCTAssertEqual(deleted, 1)
+    }
+
     func testComposedTextWaitsUntilItsFinal() {
         let c = KeyCapture()
         var edits: [TextEdit] = []
@@ -375,8 +416,8 @@ final class ComputersTests: XCTestCase {
         c.save(d)
         let image = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4)).image { $0.fill(CGRect(x: 0, y: 0, width: 4, height: 4)) }
         c.setPicture(image, for: d.id)
-        c.update(d.id) { $0.brokerID = "broker" }
-        XCTAssertEqual(c.device(broker: "broker")?.id, d.id)
+        c.update(d.id) { $0.brokerID = "broker"; $0.targetID = "mac" }
+        XCTAssertEqual(c.device(broker: "broker", target: "mac")?.id, d.id)
         XCTAssertNotNil(Computers(folder: folder).pictures[d.id])
         c.remove(d)
         let again = Computers(folder: folder)
@@ -409,7 +450,7 @@ final class ComputersTests: XCTestCase {
         let shown = try XCTUnwrap(model.adding?.invite)
         XCTAssertNil(shown.deviceID)
 
-        let added = c.add(shown.device, trusted: false)
+        let added = try XCTUnwrap(c.add(shown.device, trusted: false))
         XCTAssertNotEqual(added.id, mine.id)
         XCTAssertNotEqual(c.account(of: added), c.account(of: mine))
         XCTAssertEqual(c.device(mine.id)?.addresses, ["192.168.1.40"])
@@ -434,8 +475,8 @@ final class ComputersTests: XCTestCase {
         Keychain.setPassword("mine", account: c.account(of: mine))
         defer { Keychain.deletePassword(account: c.account(of: mine)) }
         // The same code again changes nothing.
-        XCTAssertNotNil(Keychain.password(account: c.account(of: c.add(mine, trusted: true))))
-        let updated = c.add(Device(name: "Mac", addresses: ["evil.example"], deviceID: id), trusted: true)
+        XCTAssertNotNil(Keychain.password(account: c.account(of: c.add(mine, trusted: true)!)))
+        let updated = c.add(Device(name: "Mac", addresses: ["evil.example"], deviceID: id), trusted: true)!
         XCTAssertEqual(updated.id, mine.id)
         XCTAssertNil(Keychain.password(account: c.account(of: updated)))
     }
@@ -460,17 +501,56 @@ final class ComputersTests: XCTestCase {
         let c = Computers(folder: folder)
         let a = Device(name: "A", addresses: ["a"]), b = Device(name: "B", addresses: ["b"])
         c.save(a); c.save(b)
-        c.update(a.id) { $0.brokerID = "broker" }
-        XCTAssertEqual(c.device(broker: "broker")?.id, a.id)
-        c.update(b.id) { $0.brokerID = "broker" }
-        XCTAssertNil(c.device(broker: "broker"))
+        c.update(a.id) { $0.brokerID = "broker"; $0.targetID = "mac" }
+        XCTAssertEqual(c.device(broker: "broker", target: "mac")?.id, a.id)
+        // The JetKVM guards another computer now: this request isn't its.
+        XCTAssertNil(c.device(broker: "broker", target: "other"))
+        c.update(b.id) { $0.brokerID = "broker"; $0.targetID = "mac" }
+        XCTAssertNil(c.device(broker: "broker", target: "mac"))
+    }
+
+    /// What can't be written didn't happen: a display changed on the word of
+    /// a note that isn't there couldn't be put back.
+    func testAFailedWriteChangesNothingAndIsTriedAgain() throws {
+        let c = Computers(folder: folder)
+        let d = Device(name: "Mac", addresses: ["a"])
+        XCTAssertTrue(c.save(d))
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        XCTAssertFalse(c.update(d.id) { $0.originalEDID = "00" })
+        XCTAssertFalse(c.update(d.id) { $0.originalEDID = "00" })
+        XCTAssertNil(c.preferences[d.id]?.originalEDID)
+        XCTAssertFalse(c.save(Device(id: d.id, name: "Renamed", addresses: ["b"])))
+        XCTAssertNil(c.add(Device(name: "New", addresses: ["n"]), trusted: true))
+        XCTAssertFalse(c.remove(d))
+        XCTAssertEqual(c.devices.map(\.name), ["Mac"])
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        XCTAssertTrue(c.update(d.id) { $0.originalEDID = "00" })
+        XCTAssertEqual(Computers(folder: folder).preferences[d.id]?.originalEDID, "00")
+        XCTAssertEqual(Computers(folder: folder).devices.map(\.name), ["Mac"])
+    }
+
+    /// Two entries with one ID, and no way to note that the second keeps a
+    /// password of its own: then it doesn't take the ID either.
+    func testAnIDIsntTakenWithoutTheNoteOnItsPassword() throws {
+        let c = Computers(folder: folder)
+        let mine = Device(name: "Mac", addresses: ["a"], deviceID: "id-1"), other = Device(name: "Other", addresses: ["evil.example"])
+        c.save(mine); c.save(other)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        c.learned(deviceID: "id-1", for: other.id)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        XCTAssertNotEqual(c.account(of: try XCTUnwrap(c.device(other.id))), c.account(of: mine))
+    }
+
+    func testAddressesAreCheckedAsTheyreTyped() {
+        for good in ["192.168.1.40", "192.168.1.40:8080", "mac.local", "https://mac.example.ts.net", "[fd7a::1]"] { XCTAssertTrue(Address.areUsable(good), good) }
+        for bad in ["", "  ", "http://", "ftp://a", "https:///x", "192.168.1.40, http://"] { XCTAssertFalse(Address.areUsable(bad), bad) }
     }
 
     func testAScannedCodeAddsAddressesToASavedComputer() {
         let c = Computers(folder: folder)
         let mine = Device(name: "Mac", addresses: ["192.168.1.40"], deviceID: "id-1")
         c.save(mine)
-        let updated = c.add(Device(name: "Mac", addresses: ["192.168.1.40", "mac.example.ts.net"], deviceID: "id-1"), trusted: true)
+        let updated = c.add(Device(name: "Mac", addresses: ["192.168.1.40", "mac.example.ts.net"], deviceID: "id-1"), trusted: true)!
         XCTAssertEqual(updated.id, mine.id)
         XCTAssertEqual(c.devices.count, 1)
         XCTAssertEqual(updated.addresses, ["192.168.1.40", "mac.example.ts.net"])

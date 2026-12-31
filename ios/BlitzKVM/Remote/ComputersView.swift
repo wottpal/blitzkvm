@@ -9,6 +9,7 @@ struct ComputersView: View {
     let zoom: Namespace.ID
     @State private var editing: Device?
     @State private var removing: Device?
+    @State private var failed = false
 
     var body: some View {
         @Bindable var model = model
@@ -27,10 +28,11 @@ struct ComputersView: View {
         .sheet(item: $editing) { EditComputerView(device: $0) }
         .confirmationDialog("Remove \(removing?.name ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                             titleVisibility: .visible, presenting: removing) { device in
-            Button("Remove", role: .destructive) { withAnimation { model.computers.remove(device) } }
+            Button("Remove", role: .destructive) { withAnimation { failed = !model.computers.remove(device) } }
         } message: { _ in
             Text("Its addresses, password and last picture are removed from this iPhone. Nothing changes on the JetKVM.")
         }
+        .alert("The computer couldn't be removed", isPresented: $failed) {} message: { Text("The iPhone may be out of storage. Nothing was changed.") }
         .task(id: scenePhase == .active && model.remote == nil) {
             if scenePhase == .active, model.remote == nil { await model.computers.watch() }
         }

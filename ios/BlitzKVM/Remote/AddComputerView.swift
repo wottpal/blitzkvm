@@ -16,6 +16,7 @@ struct AddComputerView: View {
     @AppStorage("localNetworkExplained") private var explained = false
     @State private var nearby = NearbyDevices()
     @State private var path: [Step] = []
+    @State private var failed = false
 
     enum Step: Hashable {
         case scan
@@ -51,6 +52,7 @@ struct AddComputerView: View {
             }
         }
         .onDisappear { nearby.stop() }
+        .alert("The computer couldn't be saved", isPresented: $failed) {} message: { Text("The iPhone may be out of storage. Nothing was changed.") }
     }
 
     /// Before iOS asks: why, and which answer finds the JetKVM.
@@ -119,7 +121,10 @@ struct AddComputerView: View {
     }
 
     private func save(_ new: Device, password: String, trusted: Bool = true) {
-        let device = model.computers.add(new, trusted: trusted)
+        guard let device = model.computers.add(new, trusted: trusted) else {
+            failed = true
+            return
+        }
         if !password.isEmpty { Keychain.setPassword(password, account: model.computers.account(of: device)) }
         dismiss()
         // Once the sheet is gone.
@@ -176,7 +181,7 @@ struct AddComputerView: View {
                 }
                 Section {
                     Button { submit() } label: { Text("Add and Connect").frame(maxWidth: .infinity) }
-                        .disabled(addresses.isEmpty && Device.parseAddresses(address).isEmpty)
+                        .disabled(addresses.isEmpty && !Address.areUsable(address))
                 }
             }
             .onAppear {
@@ -224,6 +229,7 @@ struct EditComputerView: View {
     @State private var system = ModifierProfile.mac
     @State private var password = ""
     @State private var forget = false
+    @State private var failed = false
 
     init(device: Device) { _device = State(initialValue: device) }
 
@@ -255,8 +261,9 @@ struct EditComputerView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Save") { save() }.disabled(Device.parseAddresses(addresses).isEmpty) }
+                ToolbarItem(placement: .confirmationAction) { Button("Save") { save() }.disabled(!Address.areUsable(addresses)) }
             }
+            .alert("The changes couldn't be saved", isPresented: $failed) {} message: { Text("The iPhone may be out of storage. Nothing was changed.") }
             .onAppear {
                 addresses = device.addresses.joined(separator: "\n")
                 system = device.profile
@@ -271,10 +278,27 @@ struct EditComputerView: View {
         device.modifierProfile = system.rawValue
         device.name = device.name.trimmingCharacters(in: .whitespacesAndNewlines)
         if device.name.isEmpty { device.name = device.addresses[0] }
+        guard model.computers.save(device) else {
+            failed = true
+            return
+        }
         let account = model.computers.account(of: device)
         if forget { Keychain.deletePassword(account: account) }
         if !password.isEmpty { Keychain.setPassword(password, account: account) }
-        model.computers.save(device)
         dismiss()
+    }
+}
+
+/// Addresses as they're typed, checked as the engine will read them.
+enum Address {
+    static func areUsable(_ text: String) -> Bool {
+        let all = Device.parseAddresses(text)
+        return !all.isEmpty && all.allSatisfy(isUsable)
+    }
+
+    static func isUsable(_ address: String) -> Bool {
+        guard let url = URLComponents(string: address.contains("://") ? address : "http://" + address),
+              ["http", "https"].contains(url.scheme?.lowercased()), let host = url.host else { return false }
+        return !host.isEmpty && host != "." && url.user == nil
     }
 }

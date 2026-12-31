@@ -190,7 +190,7 @@ final class KeysView: UIView {
                 symbol(name)
                 accessibilityLabel = spoken
             case .modifier(let m):
-                let (name, sign) = Self.name(m, system)
+                let (name, sign) = Self.name(m, system, table.layout)
                 accessibilityLabel = name
                 if let sign, UIImage(systemName: sign) != nil { symbol(sign) } else {
                     label.text = name.lowercased() == "control" ? "ctrl" : name.lowercased()
@@ -201,7 +201,7 @@ final class KeysView: UIView {
             paint(animated: false)
         }
 
-        static func name(_ m: ModifierKeys.Key, _ system: RemoteSystem) -> (String, String?) {
+        static func name(_ m: ModifierKeys.Key, _ system: RemoteSystem, _ layout: String) -> (String, String?) {
             switch (m, system) {
             case (.shift, _): ("Shift", "shift")
             case (.control, .mac): ("Control", "control")
@@ -209,6 +209,7 @@ final class KeysView: UIView {
             case (.command, .mac): ("Command", "command")
             case (.control, .pc): ("Control", nil)
             case (.option, .pc): ("Alt", nil)
+            case (.altGr, _): (ComputerKeys.isISO(layout) ? "AltGr" : "Alt", nil)
             case (.command, .pc): ("Windows", "square.grid.2x2.fill")
             }
         }

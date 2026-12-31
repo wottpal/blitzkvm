@@ -7,6 +7,8 @@ public struct ModifierKeys: Sendable {
 
     public enum Key: String, CaseIterable, Sendable {
         case control, shift, option, command
+        /// A PC's right Alt, which types the third character on many keys.
+        case altGr
 
         public var modifier: Modifiers {
             switch self {
@@ -14,6 +16,7 @@ public struct ModifierKeys: Sendable {
             case .shift: .shift
             case .option: .option
             case .command: .command
+            case .altGr: .rightOption
             }
         }
         public var usage: UInt8 { modifier.usages[0] }
@@ -91,6 +94,12 @@ public struct ModifierKeys: Sendable {
         used.remove(key)
         states[key] = .off
         return [Change(key.usage, false)]
+    }
+
+    /// Another key goes down: a modifier under a finger is a real one now,
+    /// however soon it's lifted.
+    public mutating func use() {
+        for key in Key.allCases where self[key] == .held { used.insert(key) }
     }
 
     /// Another key or a click went out: what was meant for one is over.

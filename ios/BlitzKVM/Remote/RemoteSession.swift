@@ -62,6 +62,11 @@ final class RemoteSession: Identifiable {
     /// The engine's session that `connect` replaced: what it still says is
     /// about the past.
     @ObservationIgnored private var replaced: Int64 = 0
+    @ObservationIgnored private var connectID: Int64 = 0
+    /// The certificate met at an address that then asked for the password:
+    /// what's typed goes to that device or to none.
+    @ObservationIgnored private var met: (address: String, certificate: String)?
+    @ObservationIgnored private var approvalsTask: Task<Void, Never>?
     @ObservationIgnored private var lastInput = 0.0
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var ended = false
@@ -72,10 +77,11 @@ final class RemoteSession: Identifiable {
 
     var isConnected: Bool { snapshot.Phase == "connected" }
     var system: RemoteSystem { device.profile == .pc ? .pc : .mac }
-    /// Its approval broker, where no other computer claims the same.
-    var brokerID: String? {
-        computers.preferences[device.id]?.brokerID.flatMap { computers.device(broker: $0)?.id == device.id ? $0 : nil }
-    }
+    /// Whether an approval request is this computer's.
+    func asks(_ request: OpenRequest) -> Bool { computers.device(broker: request.brokerID, target: request.ask.target)?.id == device.id }
+    /// Movements instead of positions, for a BIOS that knows no other mouse.
+    /// They can't go where a finger points, so the picture is a trackpad.
+    var relativePointer = false { didSet { pointer.relative = relativePointer } }
     /// The computer's display has a size from this app.
     var isFitted: Bool { computers.preferences[device.id]?.originalEDID != nil }
     /// Long enough without a connection to say so: what steers it dims.
@@ -114,6 +120,12 @@ final class RemoteSession: Identifiable {
         bridge.onRestart = { [weak self] in
             decoder.reset()
             self?.setLive(false)
+        }
+        bridge.onCommandFailed = { [weak self] id, error in
+            guard let self, id == self.connectID else { return }
+            // Refused before it began: the address can't be used.
+            self.snapshot = SessionSnapshot(Phase: "fatal_error", Status: "\(self.address): \(error)")
+            self.tick()
         }
         decoder.onKeyframeNeeded = { engine.requestKeyframe() }
         let video = stage.video
@@ -192,9 +204,10 @@ final class RemoteSession: Identifiable {
         replaced = snapshot.ConnectedAt ?? 0
         snapshot = SessionSnapshot(Phase: "connecting", Status: "")
         decoder.reset()
-        engine.connect(baseURL: address, password: unverifiedPassword ?? password, deviceID: device.deviceID, certSHA256: device.certificateSHA256,
-                       autoQuality: device.adaptiveQuality, qualityLevel: device.qualityLevel, clientRefresh: true,
-                       audio: Self.playsSound, enableDeviceAudio: Self.playsSound)
+        let certificate = device.certificateSHA256 ?? (met?.address == address ? met?.certificate : nil)
+        connectID = engine.connect(baseURL: address, password: unverifiedPassword ?? password, deviceID: device.deviceID, certSHA256: certificate,
+                                   autoQuality: device.adaptiveQuality, qualityLevel: device.qualityLevel, clientRefresh: true,
+                                   audio: Self.playsSound, enableDeviceAudio: Self.playsSound, gateInput: true)
     }
 
     private func update(_ new: SessionSnapshot) {
@@ -204,6 +217,7 @@ final class RemoteSession: Identifiable {
         refresh.update(new)
         keyboard.use(layout: chosenLayout ?? new.KeyboardLayout.flatMap { $0.isEmpty ? nil : $0 }, system: system)
         if new.Phase != was.Phase { AppLog.log("\(device.name): \(new.Phase) (\(new.Status))") }
+        if let certificate = new.MetCertSHA256, !certificate.isEmpty { met = (address, certificate) }
         if new.Phase == "auth_failed", was.Phase != "auth_failed", !new.Status.contains("locked") {
             wrongPassword = unverifiedPassword != nil || password != nil
             unverifiedPassword = nil
@@ -225,6 +239,9 @@ final class RemoteSession: Identifiable {
     private func connected() {
         connectedAt = Self.now
         roaming.connected()
+        // From here on, and no key sooner: what was still under way for the
+        // session before ends in the engine.
+        engine.send(command: EngineCommand(cmd: "acceptInput", connectedAt: snapshot.ConnectedAt))
         setLive(true)
         needsPassword = false
         if let accepted = unverifiedPassword {
@@ -238,9 +255,25 @@ final class RemoteSession: Identifiable {
         // Left behind by a session that ended without putting it back (the
         // app was closed). One that was only paused keeps its size.
         if !fittedHere { restoreDisplay() }
-        Task {
-            let state = try? await engine.call("getApprovalsState", as: DeviceApprovals.self)
-            if !ended { computers.update(device.id) { $0.brokerID = state?.enabled == true ? state?.broker.id : nil } }
+        learnApprovals()
+    }
+
+    /// Which requests are about this computer: its JetKVM's broker and, once
+    /// that has spoken up, the computer's own daemon behind it.
+    private func learnApprovals() {
+        approvalsTask?.cancel()
+        let session = snapshot.ConnectedAt
+        approvalsTask = Task {
+            while !Task.isCancelled {
+                let state = try? await call("getApprovalsState", as: DeviceApprovals.self)
+                guard !Task.isCancelled, !ended, isConnected, snapshot.ConnectedAt == session else { return }
+                computers.update(device.id) {
+                    $0.brokerID = state?.enabled == true ? state?.broker.id : nil
+                    $0.targetID = state?.enabled == true ? state?.target : nil
+                }
+                guard let state, state.enabled else { return }
+                try? await Task.sleep(for: .seconds(15))
+            }
         }
     }
 
@@ -285,6 +318,7 @@ final class RemoteSession: Identifiable {
         case .password: needsPassword = true
         case .trustCertificate:
             device.certificateSHA256 = nil
+            met = nil
             saveDevice()
             connect()
         }
@@ -329,7 +363,8 @@ final class RemoteSession: Identifiable {
         let name = device.name
         switch snapshot.Phase {
         case "connected": break
-        case "paused": return notice
+        case "paused":
+            return Notice(title: "Session paused", detail: "Connecting again ends any other session with \(name).", symbol: "pause.circle.fill", busy: false, action: .reconnect)
         case "idle", "connecting":
             return hasPicture ? Notice(title: "Reconnecting", detail: "Picking up where you left.", symbol: "arrow.triangle.2.circlepath") : connecting
         case "rebooting":
@@ -521,8 +556,7 @@ final class RemoteSession: Identifiable {
         if Date().timeIntervalSince(left) > 600 {
             // Someone may work there by now: ask before taking over.
             snapshot = SessionSnapshot(Phase: "paused", Status: "")
-            notice = Notice(title: "Session paused", detail: "Connecting again ends any other session with \(device.name).", symbol: "pause.circle.fill", busy: false, action: .reconnect)
-            return
+            return tick()
         }
         snapshot = SessionSnapshot(Phase: "idle", Status: "")
         find()
@@ -537,6 +571,7 @@ final class RemoteSession: Identifiable {
         timer?.invalidate()
         monitor?.cancel()
         probe?.cancel()
+        approvalsTask?.cancel()
         toastTask?.cancel()
         refresh.stop()
         audio.stop()
@@ -559,6 +594,8 @@ final class RemoteSession: Identifiable {
         time = UIApplication.shared.beginBackgroundTask(withName: "Close") { MainActor.assumeIsolated { finish() } }
         Task {
             await keepPicture()
+            // A change under way first: only then is it known what to undo.
+            await displayWork?.value
             restoreDisplay()
             await displayWork?.value
             finish()
@@ -677,19 +714,27 @@ final class RemoteSession: Identifiable {
     enum Fit: CaseIterable, Identifiable {
         case larger, balanced, more
         var id: Self { self }
-        /// Remote pixels per point of the iPhone's screen.
-        var density: CGFloat { switch self { case .larger: 1.1; case .balanced: 1.45; case .more: 1.9 } }
+        /// How many pixels the desktop gets, whatever its shape: 1280×960
+        /// is the middle one upright.
+        var pixels: CGFloat { switch self { case .larger: 800_000; case .balanced: 1_230_000; case .more: 1_900_000 } }
+        func size(for space: CGSize) -> CGSize {
+            // Displays are wide, whatever the picture's place.
+            let aspect = min(max(max(space.width, space.height) / min(space.width, space.height), 4 / 3), 2.2)
+            let width = (pixels * aspect).squareRoot()
+            return CGSize(width: width, height: width / aspect)
+        }
     }
 
     /// The remote display takes the shape of the space its picture has.
     func fitDisplay(_ fit: Fit) {
         let space = pointer.viewport.frame.size
-        guard isConnected, space.width > 0 else { return }
-        // Displays are wide, whatever the picture's place.
-        let shape = CGSize(width: max(space.width, space.height), height: min(space.width, space.height))
-        let mode = RemoteDisplay.mode(fitting: Double(shape.width * fit.density), Double(shape.height * fit.density), refresh: 60)
+        guard isConnected, space.width > 0, space.height > 0 else { return }
+        let wanted = fit.size(for: space)
+        let mode = RemoteDisplay.mode(fitting: Double(wanted.width), Double(wanted.height), refresh: 60)
         changeDisplay { [self] in
+            guard !ended else { return }
             let hex = try await call("getEDID", as: String.self)
+            guard !ended else { return }
             guard let current = RemoteDisplay.bytes(hex: hex) else { throw RemoteDisplay.EDIDError.invalid }
             // Remembered on disk first: without it, nobody could undo this.
             guard computers.update(device.id, { if $0.originalEDID == nil { $0.originalEDID = hex } }) else {

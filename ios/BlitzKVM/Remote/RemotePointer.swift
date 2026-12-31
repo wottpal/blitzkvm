@@ -46,6 +46,9 @@ final class RemotePointer {
 
     var speed: CGFloat = 1 { didSet { motion.speed = speed } }
     var naturalScrolling = true
+    /// The picture's scale while typing, as the fingers left it once.
+    var typingScale: CGFloat?
+    var onTypingScale: (CGFloat) -> Void = { _ in }
     /// Sends movements instead of positions, for a BIOS or a game that
     /// ignores absolute pointers.
     var relative = false {
@@ -103,8 +106,8 @@ final class RemotePointer {
             if begins || typing && filledForTyping, v.fillScale > v.fitScale * 1.2 {
                 filledForTyping = true
                 // The compose line takes space, not size: what's answered
-                // there is read above it. This still shows half a desktop.
-                v.focus(on: remotePoint, scale: max(v.fillScale, v.fitScale * 2.1))
+                // there is read above it.
+                v.focus(on: remotePoint, scale: max(v.fillScale, typingScale ?? min(v.fitScale * 2.65, 0.75)))
             } else if ends {
                 v.showAll()
             }
@@ -230,6 +233,7 @@ final class RemotePointer {
         case .zoom(let factor, let point):
             let wasFit = viewport.isFit
             filledForTyping = false
+            zoomed = true
             viewport.zoom(by: factor, at: onPicture ? point : pointerInView, rubber: true)
             if viewport.isFit != wasFit, viewport.isFit { haptics.tick() }
             changed(moving: true)
@@ -241,6 +245,11 @@ final class RemotePointer {
             let from = viewport.rect
             var settled = viewport
             settled.settle()
+            if isTyping, zoomed, !settled.isFit {
+                typingScale = settled.scale
+                onTypingScale(settled.scale)
+            }
+            zoomed = false
             if settled.rect != from {
                 animate(true) { $0.settle() }
             } else if onPicture, let g = Glide(velocity: velocity), !UIAccessibility.isReduceMotionEnabled {
@@ -255,6 +264,8 @@ final class RemotePointer {
     }
 
     private var isTyping = false
+    /// The gesture under way changed the scale.
+    private var zoomed = false
     private var filledForTyping = false
     private var lastWasPlaced = false
     private var wasZoomed = false
@@ -436,6 +447,7 @@ final class RemotePointer {
         onClick = {}
         onSwipe = { _ in }
         onGesture = { _ in }
+        onTypingScale = { _ in }
         onZoom = { _ in }
         onChange = {}
     }

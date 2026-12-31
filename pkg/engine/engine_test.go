@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -708,4 +709,67 @@ func TestEngineTellsSessionsApart(t *testing.T) {
 		})
 		seen = append(seen, snap["ConnectedAt"])
 	}
+}
+
+// Input reaches only the session the app named: what it still sends for the
+// last one, a paste under way for example, doesn't end up in the next,
+// however quickly that follows.
+func TestEngineGatesInputToTheNamedSession(t *testing.T) {
+	srv := startEmulator(t)
+	h := startEngine(t)
+	key := func(usage byte) {
+		t.Helper()
+		if err := h.w.WriteFrame(engineipc.TypeKey, []byte{usage, 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := func(usage int) bool {
+		return slices.ContainsFunc(srv.Inputs(), func(in emulator.InputRecord) bool {
+			return in.Type == "hidrpc.Keypress" && strings.Contains(in.Data, fmt.Sprintf("Key:%d ", usage))
+		})
+	}
+	arrives := func(usage int) {
+		t.Helper()
+		for i := 0; i < 150 && !got(usage); i++ {
+			time.Sleep(20 * time.Millisecond)
+		}
+		if !got(usage) {
+			t.Fatalf("key %d didn't reach the device", usage)
+		}
+	}
+	h.send(engineipc.Command{ID: 1, Cmd: "connect", BaseURL: srv.BaseURL(), Password: "pw", GateInput: true})
+	first := h.waitForSession(0)
+	key(4) // before the app named it
+	accept := func(session int64) { h.send(engineipc.Command{ID: 2, Cmd: "acceptInput", ConnectedAt: session}) }
+	accept(first)
+	key(5)
+	arrives(5)
+	if got(4) {
+		t.Fatal("input reached a session the app hadn't named")
+	}
+
+	srv.DisconnectSession()
+	second := h.waitForSession(first)
+	key(6) // the app doesn't know yet
+	accept(second)
+	key(7)
+	arrives(7)
+	if got(6) {
+		t.Fatal("input for the last session reached the next")
+	}
+}
+
+// waitForSession returns the ConnectedAt of the next session after `last`.
+func (h *harness) waitForSession(last int64) int64 {
+	h.t.Helper()
+	var snap struct {
+		Phase       string
+		ConnectedAt int64
+	}
+	h.waitFor(15*time.Second, "a session", func(f frame) bool {
+		var evt engineipc.Event
+		return f.typ == engineipc.TypeEvent && json.Unmarshal(f.payload, &evt) == nil && evt.Type == "snapshot" &&
+			json.Unmarshal(evt.Snapshot, &snap) == nil && snap.Phase == "connected" && snap.ConnectedAt != last
+	})
+	return snap.ConnectedAt
 }

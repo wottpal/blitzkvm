@@ -33,7 +33,7 @@ struct ReviewView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             // When the picture isn't enough: the computer itself.
-            if model.remote == nil, let broker = request?.brokerID, let device = model.computers.device(broker: broker) {
+            if model.remote == nil, let request, let device = model.computers.device(broker: request.brokerID, target: request.ask.target) {
                 ToolbarItem(placement: .primaryAction) {
                     Button("Open \(device.name)'s Screen", systemImage: "play.display") { model.open(device) }
                 }

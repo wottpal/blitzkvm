@@ -413,15 +413,17 @@ final class EngineProcess {
     /// `clientRefresh`: the window refreshes still pictures itself
     /// (StillRefresh) where the firmware offers it. `audio`: the device's
     /// audio comes along; `enableDeviceAudio`: the session may turn it on.
+    /// `gateInput`: input reaches only the session that acceptInput named.
+    @discardableResult
     func connect(baseURL: String, password: String?, deviceID: String?, certSHA256: String?, autoQuality: Bool, qualityLevel: String?,
-                 clientRefresh: Bool, audio: Bool, enableDeviceAudio: Bool) {
+                 clientRefresh: Bool, audio: Bool, enableDeviceAudio: Bool, gateInput: Bool = false) -> Int64 {
         let command = EngineCommand(cmd: "connect", baseURL: baseURL, password: password, deviceID: deviceID,
                                     certSHA256: certSHA256, offerH265: Self.offerH265, autoQuality: autoQuality,
                                     qualityLevel: autoQuality ? nil : qualityLevel, clientRefresh: clientRefresh,
                                     audio: audio, enableDeviceAudio: enableDeviceAudio,
-                                    noDirectPath: Self.directPath ? nil : true)
+                                    noDirectPath: Self.directPath ? nil : true, gateInput: gateInput ? true : nil)
         lastConnect = command
-        send(command: command)
+        return send(command: command)
     }
 
     /// Pins a device ID learned after connecting, so a restarted helper

@@ -617,6 +617,7 @@ func (c *Controller) setConnectError(err error) {
 		} else if isAuthError(err) {
 			s.Phase = PhaseAuthFailed
 			s.Status = "authentication failed"
+			s.MetCertSHA256 = c.pin.Pinned()
 			var authErr *auth.Error
 			if errors.As(err, &authErr) && authErr.StatusCode == 429 {
 				s.Status = "too many failed logins, device locked"
@@ -659,6 +660,24 @@ func (c *Controller) clientIfConnected() *client.Client {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	if c.current == nil || c.snapshot.Phase != PhaseConnected {
+		return nil
+	}
+	return c.current
+}
+
+// AcceptInput lets input through to the session that began at connectedAt
+// (Snapshot.ConnectedAt), and only to it (Config.GateInput).
+func (c *Controller) AcceptInput(connectedAt int64) {
+	c.mu.Lock()
+	c.inputFor = connectedAt
+	c.mu.Unlock()
+}
+
+// clientForInput is the connected client, if its session may get input.
+func (c *Controller) clientForInput() *client.Client {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.current == nil || c.snapshot.Phase != PhaseConnected || c.cfg.GateInput && c.inputFor != c.snapshot.ConnectedAt {
 		return nil
 	}
 	return c.current

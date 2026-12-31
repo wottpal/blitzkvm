@@ -76,7 +76,6 @@ struct MoreMenu<Label: View>: View {
     let session: RemoteSession
     @Binding var touchMode: PointerMode
     @Binding var askPower: RemoteSession.Power?
-    @State private var relative = false
     @State private var sound = RemoteSession.playsSound
     @ViewBuilder let label: Label
 
@@ -124,7 +123,10 @@ struct MoreMenu<Label: View>: View {
             Section {
                 Toggle("Sound", systemImage: "speaker.wave.2", isOn: Binding(get: { sound }, set: { sound = $0; session.setSound($0) }))
                 Toggle("BIOS Pointer", systemImage: "gamecontroller",
-                       isOn: Binding(get: { relative }, set: { relative = $0; session.pointer.relative = $0 }))
+                       isOn: Binding(get: { session.relativePointer }, set: {
+                           session.relativePointer = $0
+                           session.show($0 ? "The picture works as a trackpad now" : "The pointer goes where you point again", for: 4)
+                       }))
             }
         } label: { label }
         .menuOrder(.fixed)

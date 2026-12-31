@@ -91,6 +91,13 @@ private let fold = CGRect(x: 0, y: 455, width: 669, height: 40)
 }
 
 @Suite struct ComputerKeysTests {
+    /// @ on a German PC is AltGr+Q: with the left Alt it's a shortcut.
+    @Test func aPCsRightAltIsAltGr() throws {
+        let at = try #require(TypingTable.table(layout: "de-DE", system: .pc).strokes(for: "@")?.first)
+        let keys = ComputerKeys(layout: "de-DE", system: .pc).rows.last!.keys.map(\.usage)
+        #expect(at.modifiers.usages.allSatisfy(keys.contains))
+    }
+
     @Test(arguments: ["de-DE", "en-US", "fr-FR", "en-UK"], RemoteSystem.allCases)
     func rowsAreFullAndKeysApart(layout: String, system: RemoteSystem) {
         let keys = ComputerKeys(layout: layout, system: system)

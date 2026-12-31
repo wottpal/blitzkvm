@@ -47,46 +47,60 @@ struct KeyRow: View {
         return Keys.row(session.keyboard, caps)
     }
 
-    /// Keys used now and then, which scroll: as many whole ones as fit, and
-    /// the edge of the next.
+    /// Keys used now and then, a page of them at a time, and the way to the
+    /// next one.
     private var more: some View {
-        GeometryReader { proxy in
-            let gap: CGFloat = 5, count = max(((proxy.size.width - Self.peek) / (46 + gap)).rounded(.down), 1)
-            extras(keyWidth: (proxy.size.width - Self.peek) / count - gap, gap: gap)
+        HStack(spacing: 5) {
+            GeometryReader { proxy in
+                let gap: CGFloat = 5, count = max(Int((proxy.size.width + gap) / (45 + gap)), 1)
+                let pages = stride(from: 0, to: Self.extras.count, by: count).map { Array(Self.extras[$0..<min($0 + count, Self.extras.count)]) }
+                ScrollView(.horizontal) {
+                    HStack(spacing: 0) {
+                        ForEach(pages.indices, id: \.self) { i in
+                            HStack(spacing: gap) {
+                                ForEach(pages[i], id: \.usage) { extra($0) }
+                                // The last page's keys are no wider.
+                                ForEach(pages[i].count..<count, id: \.self) { _ in Color.clear }
+                            }
+                            .frame(width: proxy.size.width)
+                        }
+                    }
+                }
+                .scrollTargetBehavior(.paging)
+                .scrollPosition(id: $page)
+                .scrollIndicators(.hidden)
+                .onChange(of: pages.count, initial: true) { _, n in pageCount = n }
+            }
+            Button {
+                withAnimation(.spring(response: 0.35, dampingFraction: 1)) { page = isLastPage ? 0 : (page ?? 0) + 1 }
+            } label: {
+                Image(systemName: isLastPage ? "chevron.left.to.line" : "chevron.right")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.8))
+                    .frame(width: 30)
+                    .frame(maxHeight: .infinity)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(PressedStyle())
+            .accessibilityLabel(isLastPage ? "First Keys" : "More Keys")
         }
     }
 
-    /// What shows of the next key, fading out.
-    private static let peek: CGFloat = 14
+    @State private var page: Int? = 0
+    @State private var pageCount = 1
+    private var isLastPage: Bool { (page ?? 0) >= pageCount - 1 }
 
-    private func extras(keyWidth: CGFloat, gap: CGFloat) -> some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: gap) {
-                ForEach(Self.extras, id: \.usage) { key in
-                    Button { session.keyboard.tap(key.usage) } label: {
-                        Text(key.label)
-                            .font(.system(size: 14, weight: .medium))
-                            .frame(width: keyWidth)
-                            .frame(maxHeight: .infinity)
-                            .background(.white.opacity(0.1), in: .rect(cornerRadius: 8, style: .continuous))
-                            .contentShape(.rect)
-                    }
-                    .buttonStyle(PressedStyle())
-                    .accessibilityLabel(key.spoken)
-                }
-            }
-            .scrollTargetLayout()
+    private func extra(_ key: (usage: UInt8, label: String, spoken: String)) -> some View {
+        Button { session.keyboard.tap(key.usage) } label: {
+            Text(key.label)
+                .font(.system(size: 14, weight: .medium))
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(.white.opacity(0.1), in: .rect(cornerRadius: 8, style: .continuous))
+                .contentShape(.rect)
         }
-        .scrollTargetBehavior(.viewAligned)
-        .contentMargins(.trailing, Self.peek, for: .scrollContent)
-        .scrollIndicators(.hidden)
-        .mask {
-            // Fades out where more keys follow.
-            HStack(spacing: 0) {
-                Color.black
-                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: Self.peek)
-            }
-        }
+        .buttonStyle(PressedStyle())
+        .accessibilityLabel(key.spoken)
     }
 
     private static let extras: [(usage: UInt8, label: String, spoken: String)] =
@@ -96,7 +110,7 @@ struct KeyRow: View {
 
     private var tools: some View {
         HStack(spacing: 5) {
-            ToolButton(symbol: "text.bubble", label: composing ? "Type Directly" : "Write First, Then Send", isOn: composing) {
+            ToolButton(symbol: "square.and.pencil", label: composing ? "Type Directly" : "Write First, Then Send", isOn: composing) {
                 composing.toggle()
             }
             ToolButton(symbol: "keyboard.chevron.compact.down", label: "Hide Keyboard", action: hide)
@@ -112,6 +126,13 @@ struct ComposeLine: View {
     let session: RemoteSession
     @Binding var text: String
     @FocusState.Binding var focused: Bool
+    /// A draft with characters the computer's keyboard doesn't have.
+    @State private var incomplete: Incomplete?
+
+    private struct Incomplete {
+        var missing: String
+        var andReturn: Bool
+    }
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 6) {
@@ -144,12 +165,29 @@ struct ComposeLine: View {
             .accessibilityLabel("Type It and Press Return")
         }
         .disabled(!session.isConnected)
+        .alert("Some characters can't be typed", isPresented: Binding(get: { incomplete != nil }, set: { if !$0 { incomplete = nil } }), presenting: incomplete) { i in
+            Button("Type Without Them") { finish(andReturn: i.andReturn) }
+            Button("Keep Editing", role: .cancel) {}
+        } message: { i in
+            Text("\(session.device.name)'s keyboard layout has no keys for \(i.missing)")
+        }
         .padding(.horizontal, 8)
         .padding(.top, 8)
         .tint(.white)
     }
 
     private func send(andReturn: Bool) {
+        let missing = session.keyboard.missing(in: text)
+        guard missing.isEmpty else {
+            incomplete = Incomplete(missing: missing.prefix(8).map(String.init).joined(separator: " "), andReturn: andReturn)
+            return
+        }
+        finish(andReturn: andReturn)
+    }
+
+    /// The draft goes only once it's on its way.
+    private func finish(andReturn: Bool) {
+        guard session.isConnected else { return }
         session.keyboard.type(text)
         if andReturn { session.keyboard.tap(HID.returnKey) }
         text = ""
