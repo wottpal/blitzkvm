@@ -228,6 +228,7 @@ func (c *Controller) run(ctx context.Context, gen uint64) {
 			s.HIDReady = true
 			s.LastError = ""
 			s.CertSHA256 = c.pin.Pinned()
+			s.ConnectedAt = connectedAt.UnixNano()
 			// A new session starts with the device's defaults.
 			s.ClientRefresh, s.MinQP, s.StillQP = false, 0, 0
 		})

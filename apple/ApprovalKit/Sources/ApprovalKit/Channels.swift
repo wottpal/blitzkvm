@@ -239,6 +239,16 @@ public final class BoxChannel: NSObject, URLSessionTaskDelegate, @unchecked Send
     }
 }
 
+/// The relay answers itself. A redirect would lead a signed message and a
+/// push token elsewhere, perhaps over plain http, which the iPhone app allows
+/// for JetKVMs in the local network.
+final class NoRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+    static let shared = NoRedirects()
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest) async -> URLRequest? { nil }
+}
+
 /// The relay's HTTP endpoints, for a phone (it has no open socket).
 public struct RelayHTTP: Sendable {
     public let base: URL
@@ -255,7 +265,7 @@ public struct RelayHTTP: Sendable {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "content-type")
         req.httpBody = body
-        let (data, response) = try await URLSession.shared.data(for: req)
+        let (data, response) = try await URLSession.shared.data(for: req, delegate: NoRedirects.shared)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw WireError.invalid("relay \(endpoint): \((response as? HTTPURLResponse)?.statusCode ?? 0)")
         }

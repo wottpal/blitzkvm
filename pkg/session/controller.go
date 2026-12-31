@@ -135,6 +135,10 @@ type Snapshot struct {
 	FailsafeReason string
 	// CertSHA256 is the pinned certificate authority of an https device.
 	CertSHA256 string
+	// ConnectedAt tells sessions apart (Unix nanoseconds of the connect): a
+	// client that holds input for one must not send it to the next, however
+	// quickly that followed.
+	ConnectedAt int64
 	// AutoQuality is on when the quality follows the link; QualityLevel
 	// names the current rung of the ladder.
 	AutoQuality  bool
@@ -303,6 +307,11 @@ func (c *Controller) Snapshot() Snapshot {
 	defer c.mu.RUnlock()
 	return c.snapshot
 }
+
+// PinnedCert is the certificate authority this controller holds the device
+// to: the configured one, or the one it met first, also when the login then
+// failed.
+func (c *Controller) PinnedCert() string { return c.pin.Pinned() }
 
 func (c *Controller) SetPassword(password string) {
 	c.mu.Lock()

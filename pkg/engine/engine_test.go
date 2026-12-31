@@ -645,3 +645,67 @@ func TestEngineForwardsAudio(t *testing.T) {
 			json.Unmarshal(evt.Stats, &stats) == nil && stats.Stats.AudioCodec == "opus" && stats.DroppedAudio != nil && *stats.DroppedAudio == 0
 	})
 }
+
+// The certificate met before the password prompt counts for the login after
+// it: an attacker who takes over the address in between gets no password.
+func TestEngineHoldsTheCertificateOfAFailedLogin(t *testing.T) {
+	genuine, err := emulator.NewServer(emulator.Config{ListenAddr: "127.0.0.1:0", AuthMode: emulator.AuthModePassword, Password: "pw", TLS: true, ICELoopbackOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	ended := make(chan struct{})
+	go func() { defer close(ended); _ = genuine.ListenAndServe(ctx) }()
+	for i := 0; i < 200 && genuine.BaseURL() == ""; i++ {
+		time.Sleep(5 * time.Millisecond)
+	}
+	url := genuine.BaseURL()
+	h := startEngine(t)
+	h.send(engineipc.Command{ID: 1, Cmd: "connect", BaseURL: url})
+	h.waitForSnapshot(10*time.Second, "auth_failed", func(snap map[string]any) bool { return snap["Phase"] == "auth_failed" })
+	stop()
+	<-ended
+
+	// Another device, with a certificate authority of its own.
+	other, err := emulator.NewServer(emulator.Config{ListenAddr: strings.TrimPrefix(url, "https://"), AuthMode: emulator.AuthModePassword, Password: "pw", TLS: true, ICELoopbackOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherCtx, stopOther := context.WithCancel(context.Background())
+	defer stopOther()
+	go func() { _ = other.ListenAndServe(otherCtx) }()
+	for i := 0; i < 200 && other.BaseURL() == ""; i++ {
+		time.Sleep(5 * time.Millisecond)
+	}
+	h.send(engineipc.Command{ID: 2, Cmd: "connect", BaseURL: url, Password: "pw"})
+	snap := h.waitForSnapshot(10*time.Second, "an end", func(snap map[string]any) bool {
+		return snap["Phase"] == "fatal_error" || snap["Phase"] == "connected"
+	})
+	if snap["Phase"] != "fatal_error" {
+		t.Fatalf("phase %v: the password went to another device", snap["Phase"])
+	}
+}
+
+// Each failed login is reported, though it looks like the last.
+func TestEngineReportsEveryFailedLogin(t *testing.T) {
+	srv := startEmulator(t)
+	h := startEngine(t)
+	for i := range 3 {
+		h.send(engineipc.Command{ID: int64(i + 1), Cmd: "connect", BaseURL: srv.BaseURL(), Password: "wrong"})
+		h.waitForSnapshot(5*time.Second, "auth_failed", func(snap map[string]any) bool { return snap["Phase"] == "auth_failed" })
+	}
+}
+
+// Two sessions with the same device are told apart.
+func TestEngineTellsSessionsApart(t *testing.T) {
+	srv := startEmulator(t)
+	h := startEngine(t)
+	var seen []any
+	for i := range 2 {
+		h.send(engineipc.Command{ID: int64(i + 1), Cmd: "connect", BaseURL: srv.BaseURL(), Password: "pw"})
+		snap := h.waitForSnapshot(10*time.Second, "a new session", func(snap map[string]any) bool {
+			return snap["Phase"] == "connected" && (len(seen) == 0 || snap["ConnectedAt"] != seen[0])
+		})
+		seen = append(seen, snap["ConnectedAt"])
+	}
+}

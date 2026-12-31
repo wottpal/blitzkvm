@@ -384,6 +384,14 @@ func (e *Engine) onAgentEvent(method string, params any) {
 }
 
 func (e *Engine) startSession(baseURL string, cmd engineipc.Command) {
+	// After a failed login comes a password someone just typed. It must go
+	// to the device that asked for it, so the certificate met then counts,
+	// though the app has none pinned yet.
+	if prev := e.controller(); prev != nil && cmd.CertSHA256 == "" {
+		if s := prev.Snapshot(); s.Phase == session.PhaseAuthFailed && s.BaseURL == baseURL {
+			cmd.CertSHA256 = prev.PinnedCert()
+		}
+	}
 	e.stopSession()
 	ctrl := session.New(session.Config{
 		BaseURL:           baseURL,
@@ -554,6 +562,7 @@ func (e *Engine) snapshotLoop(ctx context.Context) {
 	ticker := time.NewTicker(snapshotInterval)
 	defer ticker.Stop()
 	var last []byte
+	var lastCtrl *session.Controller
 	var lastStats time.Time
 	for {
 		select {
@@ -563,6 +572,11 @@ func (e *Engine) snapshotLoop(ctx context.Context) {
 			c := e.controller()
 			if c == nil {
 				continue
+			}
+			if c != lastCtrl {
+				// A new session that ends as the last one did (a second wrong
+				// password) is news all the same.
+				last, lastCtrl = nil, c
 			}
 			snapshot := c.Snapshot()
 			// Serial output goes out as "serial" events instead.

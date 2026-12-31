@@ -242,6 +242,8 @@ public struct SessionSnapshot: Decodable, Equatable {
     /// change round-trips every field.
     public var SerialSettings: JSONValue?
     public var SerialConsoleError: String?
+    /// Tells sessions apart (Unix nanoseconds of the connect).
+    public var ConnectedAt: Int64?
 
     public init(Phase: String, Status: String) {
         self.Phase = Phase
