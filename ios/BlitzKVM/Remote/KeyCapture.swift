@@ -86,6 +86,9 @@ final class KeyCapture: UITextView, UITextViewDelegate {
         scheduleRefill()
     }
 
+    /// What was typed isn't what Delete meets next: the caret moved.
+    func forgetTyped() { typed = [] }
+
     /// Starts over with only the padding once typing pauses, or when little
     /// of it is left. Not while something is composed or dictated: that
     /// would end it.

@@ -125,7 +125,7 @@ struct AddComputerView: View {
             failed = true
             return
         }
-        if !password.isEmpty { Keychain.setPassword(password, account: model.computers.account(of: device)) }
+        if !password.isEmpty { model.computers.setPassword(password, of: device) }
         dismiss()
         // Once the sheet is gone.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { model.open(device) }
@@ -271,7 +271,7 @@ struct EditComputerView: View {
         }
     }
 
-    private var hasPassword: Bool { !forget && Keychain.password(account: model.computers.account(of: device)) != nil }
+    private var hasPassword: Bool { !forget && model.computers.password(of: device) != nil }
 
     private func save() {
         device.addresses = Device.parseAddresses(addresses)
@@ -282,9 +282,8 @@ struct EditComputerView: View {
             failed = true
             return
         }
-        let account = model.computers.account(of: device)
-        if forget { Keychain.deletePassword(account: account) }
-        if !password.isEmpty { Keychain.setPassword(password, account: account) }
+        if forget { model.computers.setPassword(nil, of: device) }
+        if !password.isEmpty { model.computers.setPassword(password, of: device) }
         dismiss()
     }
 }

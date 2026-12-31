@@ -45,10 +45,7 @@ final class RemoteSession: Identifiable {
     @ObservationIgnored private var address: String
     @ObservationIgnored private var chosenLayout: String?
     @ObservationIgnored private var password: String?
-    /// Just typed, for the address that asked for it: not kept yet, and not
-    /// for another address.
-    @ObservationIgnored private var unverifiedPassword: String?
-    @ObservationIgnored private var passwordAddress: String?
+    @ObservationIgnored private var login = Login()
     @ObservationIgnored private var roaming: AddressRoaming
     @ObservationIgnored private var probe: Task<Void, Never>?
     @ObservationIgnored private var timer: Timer?
@@ -66,9 +63,6 @@ final class RemoteSession: Identifiable {
     /// about the past.
     @ObservationIgnored private var replaced: Int64 = 0
     @ObservationIgnored private var connectID: Int64 = 0
-    /// The certificate met at an address that then asked for the password:
-    /// what's typed goes to that device or to none.
-    @ObservationIgnored private var met: (address: String, certificate: String)?
     @ObservationIgnored private var approvalsTask: Task<Void, Never>?
     @ObservationIgnored private var lastInput = 0.0
     @ObservationIgnored private var toastTask: Task<Void, Never>?
@@ -100,7 +94,7 @@ final class RemoteSession: Identifiable {
         self.device = device
         self.computers = computers
         address = device.addresses.first ?? ""
-        password = Keychain.password(account: computers.account(of: device))
+        password = computers.password(of: device)
         roaming = AddressRoaming(current: address, answered: false, at: Self.now)
         stage = StageView(pointer: pointer)
         refresh = StillRefresh(engine: engine)
@@ -126,6 +120,7 @@ final class RemoteSession: Identifiable {
             // The new engine connects by itself; until then there is no
             // session, for the views neither.
             self.setLive(false)
+            self.needsPassword = false
             if self.isConnected { self.audio.streamEnded() }
             self.snapshot = SessionSnapshot(Phase: "reconnecting", Status: "")
             self.tick()
@@ -155,7 +150,12 @@ final class RemoteSession: Identifiable {
         }
         pointer.onInput = input
         keyboard.onInput = input
-        pointer.onClick = { [weak self] in self?.keyboard.consumeModifiers() }
+        pointer.onClick = { [weak self] in
+            self?.keyboard.consumeModifiers()
+            // Typing goes on somewhere else now.
+            self?.stage.capture.forgetTyped()
+        }
+        keyboard.onKey = { [weak self] in self?.stage.capture.forgetTyped() }
         pointer.onSwipe = { [weak self] in self?.swipe($0) }
         pointer.naturalScrolling = !device.invertScroll
         let capture = stage.capture
@@ -165,7 +165,7 @@ final class RemoteSession: Identifiable {
             guard let self else { return }
             // A connected keyboard has ⌘ where a PC has Ctrl's job.
             let usage = self.device.profile.apply(usage)
-            if pressed { self.keyboard.press(usage) } else { self.keyboard.release(usage) }
+            if pressed { self.keyboard.press(usage, from: .hardware) } else { self.keyboard.release(usage, from: .hardware) }
         }
         keyboard.use(layout: nil, system: system)
     }
@@ -213,9 +213,8 @@ final class RemoteSession: Identifiable {
         replaced = snapshot.ConnectedAt ?? 0
         snapshot = SessionSnapshot(Phase: "connecting", Status: "")
         decoder.reset()
-        if passwordAddress != address { unverifiedPassword = nil }
-        let certificate = device.certificateSHA256 ?? (met?.address == address ? met?.certificate : nil)
-        connectID = engine.connect(baseURL: address, password: unverifiedPassword ?? password, deviceID: device.deviceID, certSHA256: certificate,
+        connectID = engine.connect(baseURL: address, password: login.password(for: address) ?? password, deviceID: device.deviceID,
+                                   certSHA256: device.certificateSHA256 ?? login.certificate(for: address),
                                    autoQuality: device.adaptiveQuality, qualityLevel: device.qualityLevel, clientRefresh: true,
                                    audio: Self.playsSound, enableDeviceAudio: Self.playsSound, gateInput: true)
     }
@@ -227,12 +226,13 @@ final class RemoteSession: Identifiable {
         refresh.update(new)
         keyboard.use(layout: chosenLayout ?? new.KeyboardLayout.flatMap { $0.isEmpty ? nil : $0 }, system: system)
         if new.Phase != was.Phase { AppLog.log("\(device.name): \(new.Phase) (\(new.Status))") }
-        if let certificate = new.MetCertSHA256, !certificate.isEmpty { met = (address, certificate) }
         if new.Phase == "auth_failed", was.Phase != "auth_failed", !new.Status.contains("locked") {
-            wrongPassword = unverifiedPassword != nil || password != nil
-            unverifiedPassword = nil
+            wrongPassword = login.password(for: address) != nil || password != nil
+            login.asked(at: address, certificate: new.MetCertSHA256)
             needsPassword = true
         }
+        // The prompt is the attempt's that asked.
+        if new.Phase != "auth_failed", needsPassword { needsPassword = false }
         if new.Phase == "connected", was.Phase != "connected" || new.ConnectedAt != was.ConnectedAt {
             // Also after a drop too short to be seen.
             dropInput()
@@ -254,11 +254,10 @@ final class RemoteSession: Identifiable {
         engine.send(command: EngineCommand(cmd: "acceptInput", connectedAt: snapshot.ConnectedAt))
         setLive(true)
         needsPassword = false
-        if let accepted = unverifiedPassword {
+        if let accepted = login.accepted(at: address) {
             // Kept only once the JetKVM took it.
             password = accepted
-            unverifiedPassword = nil
-            Keychain.setPassword(accepted, account: computers.account(of: device))
+            computers.setPassword(accepted, of: device)
         }
         device.lastConnected = Date()
         saveDevice()
@@ -310,9 +309,9 @@ final class RemoteSession: Identifiable {
     }
 
     func submit(password: String) {
-        unverifiedPassword = password
-        passwordAddress = address
         needsPassword = false
+        // Another address answers by now: it asks itself.
+        _ = login.submit(password, to: address)
         // A second wrong one is news again.
         snapshot = SessionSnapshot(Phase: "connecting", Status: "")
         notice = connecting
@@ -329,7 +328,7 @@ final class RemoteSession: Identifiable {
         case .password: needsPassword = true
         case .trustCertificate:
             device.certificateSHA256 = nil
-            met = nil
+            login = Login()
             saveDevice()
             connect()
         }
@@ -338,6 +337,7 @@ final class RemoteSession: Identifiable {
     private func setLive(_ on: Bool) {
         pointer.isLive = on
         keyboard.isLive = on
+        stage.capture.forgetTyped()
     }
 
     /// Ends every press and forgets what waits to be typed, here and, while

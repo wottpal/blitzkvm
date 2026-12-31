@@ -531,6 +531,15 @@ enum GestureHint: String, CaseIterable, Identifiable {
         case .scroll: "Two fingers scroll, pinch zooms"
         }
     }
+    /// For a strip beside the picture.
+    var shortText: String {
+        switch self {
+        case .move: "Slide on\npicture"
+        case .tap: "Tap to\nclick"
+        case .hold: "Hold, then\nlift or drag"
+        case .scroll: "Two fingers\nscroll"
+        }
+    }
     var symbol: String {
         switch self {
         case .move: "hand.point.up.left"

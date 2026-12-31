@@ -10,6 +10,8 @@ import UIKit
 final class RemoteKeyboard {
     @ObservationIgnored var send: (Data) -> Void = { _ in }
     @ObservationIgnored var onInput: () -> Void = {}
+    /// A key that moves the caret or does something else, not text.
+    @ObservationIgnored var onKey: () -> Void = {}
     @ObservationIgnored var isLive = false {
         didSet { if !isLive && oldValue { forgetAll() } }
     }
@@ -24,12 +26,14 @@ final class RemoteKeyboard {
 
     /// Keys down on the remote, by their HID usage.
     @ObservationIgnored private var down: Set<UInt8> = []
-    /// Keys under a finger that came down in this session: lifting one from
-    /// before means nothing here.
-    @ObservationIgnored private var fingers: Set<UInt8> = []
+    /// Keys that came down in this session, by where: lifting one from
+    /// before means nothing here, also when the same key is down elsewhere.
+    @ObservationIgnored private var pressed: [Source: Set<UInt8>] = [:]
     @ObservationIgnored private var queue: [Step] = []
     @ObservationIgnored private var worker: Task<Void, Never>?
     @ObservationIgnored private var clearNote: Task<Void, Never>?
+
+    enum Source { case screen, hardware }
 
     private enum Step {
         case key(UInt8, Bool)
@@ -50,29 +54,40 @@ final class RemoteKeyboard {
 
     /// A key under a finger: down until it's lifted. The remote computer
     /// repeats it, at its own rate.
-    func press(_ usage: UInt8) {
+    func press(_ usage: UInt8, from source: Source = .screen) {
         guard isLive, usage != 0 else { return }
+        onKey()
         onInput()
         modifiers.use()
-        fingers.insert(usage)
+        pressed[source, default: []].insert(usage)
         enqueue([.key(usage, true)])
     }
 
-    func release(_ usage: UInt8) {
-        guard isLive, fingers.remove(usage) != nil else { return }
+    func release(_ usage: UInt8, from source: Source = .screen) {
+        guard isLive, pressed[source]?.remove(usage) != nil else { return }
+        // Still down on the other keyboard.
+        guard !pressed.values.contains(where: { $0.contains(usage) }) else { return }
         enqueue([.key(usage, false)])
         consumeModifiers()
     }
 
     func tap(_ usage: UInt8) {
-        press(usage)
-        enqueue([.pause(16)])
-        release(usage)
+        guard isLive else { return }
+        onKey()
+        strike(usage)
+    }
+
+    private func strike(_ usage: UInt8) {
+        onInput()
+        modifiers.use()
+        enqueue([.key(usage, true), .pause(16), .key(usage, false)])
+        consumeModifiers()
     }
 
     /// A combination, e.g. ⌘Space.
     func chord(_ held: Modifiers, _ usage: UInt8) {
         guard isLive else { return }
+        onKey()
         onInput()
         let extra = held.subtracting(modifiers.active).usages
         enqueue(extra.map { .key($0, true) } + [.key(usage, true), .pause(30), .key(usage, false)] + extra.reversed().map { .key($0, false) })
@@ -144,7 +159,7 @@ final class RemoteKeyboard {
     /// What changed in the text field: deletions, then text.
     func apply(_ edit: TextEdit) {
         guard isLive, !edit.isEmpty else { return }
-        for _ in 0..<edit.deletions { tap(HID.backspace) }
+        for _ in 0..<edit.deletions { strike(HID.backspace) }
         type(edit.insertion)
     }
 
@@ -212,6 +227,7 @@ final class RemoteKeyboard {
         isLive = false
         send = { _ in }
         onInput = {}
+        onKey = {}
     }
 
     /// The session is gone; the JetKVM released the keys with it.
@@ -221,7 +237,7 @@ final class RemoteKeyboard {
         queue.removeAll()
         progress = nil
         down.removeAll()
-        fingers.removeAll()
+        pressed.removeAll()
         _ = modifiers.releaseAll()
     }
 }

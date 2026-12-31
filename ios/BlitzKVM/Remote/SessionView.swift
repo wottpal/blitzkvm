@@ -21,8 +21,8 @@ struct SessionView: View {
     @State private var askPower: RemoteSession.Power?
     @State private var askDiscard = false
     @State private var password = ""
-    /// The picture was used as a trackpad: no need to say it is one.
-    @AppStorage("knowsPictureTrackpad") private var knowsTrackpad = false
+    /// What the picture was used for as a trackpad: no need to explain it.
+    @AppStorage("usedPictureGestures") private var usedOnPicture = ""
     @AppStorage("typingScale") private var typingScale = 0.0
     @Environment(AppModel.self) private var model
     @AppStorage("touchMode") private var touchMode = PointerMode.trackpad
@@ -113,7 +113,7 @@ struct SessionView: View {
         let laptop = fold != nil
         let keyboard: SessionLayout.Keyboard
         if usesSystem(size) && keyboardShown || composing {
-            let row = KeyRow.height(width: size.width) + (composing ? composeHeight : 0)
+            let row = KeyRow.height(width: size.width, composing: composing, isLow: isLow(size)) + (composing ? composeHeight : 0)
             keyboard = .system(height: max(keyboardHeight, safe.bottom) + row)
         } else {
             keyboard = keyboardShown || laptop ? .computer : .none
@@ -162,7 +162,7 @@ struct SessionView: View {
             if showsKeyRow(size), safe.top >= 44, size.height > size.width { 
                 // A zoomed picture ends below the camera, not around it.
                 Rectangle().fill(.black).frame(width: size.width, height: safe.top)
-                TypingHeader(session: session, close: { if draft.isEmpty { close() } else { askDiscard = true } }).place(CGRect(x: 0, y: 0, width: size.width / 2 - 66, height: safe.top))
+                TypingHeader(session: session, close: { if draft.isEmpty { close() } else { askDiscard = true } }).place(CGRect(x: 0, y: 0, width: size.width, height: safe.top))
             }
 
             switch layout.controls {
@@ -173,17 +173,21 @@ struct SessionView: View {
             if explains(layout, size), case .column(let r) = layout.controls {
                 // The strip across from the controls has the camera in its
                 // middle.
-                PictureHint(session: session, vertical: true, known: $knowsTrackpad)
+                PictureHint(session: session, vertical: true, used: $usedOnPicture)
                     .place(CGRect(x: size.width - r.maxX - 12, y: size.height - safe.bottom - 130, width: r.width + 24, height: 122))
             }
 
             if showsKeyRow(size) {
                 VStack(spacing: 0) {
                     if composing {
-                        ComposeLine(session: session, text: $draft, focused: $composeFocused)
+                        ComposeLine(session: session, tools: isLow(size) ? KeyRowTools(composing: $composing, hide: hideKeyboard) : nil,
+                                    text: $draft, focused: $composeFocused)
+                            .padding(.bottom, isLow(size) ? 6 : 0)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composeHeight = $0 }
                     }
-                    KeyRow(session: session, width: size.width - safe.leading - safe.trailing, composing: $composing, hide: hideKeyboard)
+                    if !(composing && isLow(size)) {
+                        KeyRow(session: session, width: size.width - safe.leading - safe.trailing, composing: $composing, hide: hideKeyboard)
+                    }
                 }
                 .padding(.leading, safe.leading)
                 .padding(.trailing, safe.trailing)
@@ -197,6 +201,9 @@ struct SessionView: View {
         .onChange(of: keyboardShown && usesSystem(size), initial: true) { _, on in session.stage.capture.showsKeyboard = on }
     }
 
+    /// A phone sideways: iOS's keyboard leaves little.
+    private func isLow(_ size: CGSize) -> Bool { size.height < 500 }
+
     private func showsKeyRow(_ size: CGSize) -> Bool { composing || keyboardShown && usesSystem(size) }
 
     /// With a trackpad below it, the picture is touched where one means.
@@ -206,7 +213,7 @@ struct SessionView: View {
 
     /// Whether to say that the picture is the trackpad here.
     private func explains(_ layout: SessionLayout, _ size: CGSize) -> Bool {
-        layout.trackpad == nil && !showsKeyRow(size) && touchMode == .trackpad && !knowsTrackpad && session.isConnected && session.hasPicture
+        layout.trackpad == nil && !showsKeyRow(size) && touchMode == .trackpad && !PictureHint.left(usedOnPicture).isEmpty && session.isConnected && session.hasPicture
     }
 
     private func deckTop(_ layout: SessionLayout, _ size: CGSize) -> CGFloat? {
@@ -242,7 +249,7 @@ struct SessionView: View {
             ControlButton(symbol: "xmark", label: "Disconnect", action: close)
             SessionTitle(session: session, vertical: vertical)
                 .frame(maxWidth: vertical || explains(layout, size) ? nil : .infinity, maxHeight: vertical ? .infinity : nil, alignment: vertical ? .top : .leading)
-            if !vertical, explains(layout, size) { PictureHint(session: session, vertical: false, known: $knowsTrackpad) }
+            if !vertical, explains(layout, size) { PictureHint(session: session, vertical: false, used: $usedOnPicture) }
             Group {
                 ZoomButton(session: session)
                 ShortcutsMenu(session: session) { ShortcutsFace() }
@@ -378,12 +385,17 @@ private struct ControlButton: View {
 /// Between the whole screen and readable text.
 private struct ZoomButton: View {
     let session: RemoteSession
+    var inHeader = false
     @State private var zoomed = false
 
+    private var symbol: String { zoomed ? "arrow.down.right.and.arrow.up.left" : "plus.magnifyingglass" }
+
     var body: some View {
-        ControlButton(symbol: zoomed ? "arrow.down.right.and.arrow.up.left" : "plus.magnifyingglass", label: zoomed ? "Show the Whole Screen" : "Zoom to the Pointer") {
-            session.pointer.toggleZoom()
+        Button { session.pointer.toggleZoom() } label: {
+            if inHeader { Image(systemName: symbol).modifier(HeaderFace()) } else { ControlFace(symbol: symbol) }
         }
+        .buttonStyle(PressedStyle())
+        .accessibilityLabel(zoomed ? "Show the Whole Screen" : "Zoom to the Pointer")
         .onAppear { session.pointer.onZoom = { zoomed = $0 } }
     }
 }
@@ -421,6 +433,17 @@ private struct SessionTitle: View {
     }
 }
 
+private struct HeaderFace: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .font(.system(size: 14, weight: .semibold))
+            .frame(width: 36, height: 36)
+            .background(.white.opacity(0.14), in: .circle)
+            .frame(width: 44, height: 44)
+            .contentShape(.rect)
+    }
+}
+
 /// While typing, the session's controls are under the keyboard: whose keys
 /// these are and the way out stand beside the camera then, where the clock
 /// used to be.
@@ -431,12 +454,7 @@ private struct TypingHeader: View {
     var body: some View {
         HStack(spacing: 0) {
             Button(action: close) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 12, weight: .bold))
-                    .frame(width: 28, height: 28)
-                    .background(.white.opacity(0.16), in: .circle)
-                    .frame(width: 44, height: 44)
-                    .contentShape(.rect)
+                Image(systemName: "xmark").modifier(HeaderFace())
             }
             .buttonStyle(PressedStyle())
             .accessibilityLabel("Disconnect")
@@ -446,36 +464,41 @@ private struct TypingHeader: View {
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(session.device.name), \(session.isConnected ? "connected" : "not connected")")
+            // The camera is in the middle.
+            Spacer(minLength: 132)
+            ZoomButton(session: session, inHeader: true)
         }
-        .padding(.leading, 10)
+        .padding(.horizontal, 12)
         .padding(.top, 8)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
     }
 }
 
-/// Where the picture itself is the trackpad: said until it has been used so,
-/// beside the picture.
+/// Where the picture itself is the trackpad: its gestures, beside it, a few
+/// at a time until each has been used.
 private struct PictureHint: View {
     let session: RemoteSession
     let vertical: Bool
-    @Binding var known: Bool
+    @Binding var used: String
+
+    static func left(_ used: String) -> [GestureHint] { GestureHint.allCases.filter { !used.contains($0.rawValue) } }
 
     var body: some View {
         Group {
             if vertical {
                 VStack(spacing: 14) {
-                    ForEach([(GestureHint.move.symbol, "Slide to\nmove"), (GestureHint.tap.symbol, "Tap to\nclick")], id: \.0) { symbol, text in
+                    ForEach(Self.left(used).prefix(2)) { g in
                         VStack(spacing: 4) {
-                            Image(systemName: symbol).font(.body)
-                            Text(text).font(.caption2.weight(.medium)).multilineTextAlignment(.center)
+                            Image(systemName: g.symbol).font(.body)
+                            Text(g.shortText).font(.caption2.weight(.medium)).multilineTextAlignment(.center)
                         }
                     }
                 }
                 .accessibilityElement(children: .combine)
                 .frame(maxHeight: .infinity, alignment: .bottom)
-            } else {
-                Label("Slide on the picture to move, tap to click", systemImage: GestureHint.move.symbol)
+            } else if let next = Self.left(used).first {
+                Label(next == .move ? "Slide on the picture to move the pointer" : next.text, systemImage: next.symbol)
                     .font(.subheadline)
                     .lineLimit(2)
                     .frame(maxWidth: .infinity)
@@ -486,7 +509,9 @@ private struct PictureHint: View {
         .allowsHitTesting(false)
         .transition(.opacity)
         .onAppear {
-            session.pointer.onGesture = { if $0 == .move { withAnimation(.easeOut(duration: 0.4)) { known = true } } }
+            session.pointer.onGesture = { g in
+                if !used.contains(g.rawValue) { withAnimation(.easeOut(duration: 0.4)) { used += g.rawValue + " " } }
+            }
         }
     }
 }

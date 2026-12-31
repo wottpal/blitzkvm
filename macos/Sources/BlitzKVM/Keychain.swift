@@ -16,7 +16,12 @@ enum Keychain {
     static func password(account: String) -> String? { read(service, account) }
     @discardableResult
     static func setPassword(_ password: String, account: String) -> Bool { store(password, service, account, label: "BlitzKVM (\(account))") }
-    static func deletePassword(account: String) { delete(service, account) }
+    /// Whether it is gone.
+    @discardableResult
+    static func deletePassword(account: String) -> Bool { delete(service, account) }
+    /// Like password(account:), but a keychain that can't be read (a locked
+    /// iPhone) isn't one without the password.
+    static func findPassword(account: String) throws -> String? { try find(service, account) }
 
     static func agentSecret(account: String) -> String? { read(agentService, account) }
     static func setAgentSecret(_ secret: String, account: String) -> Bool { store(secret, agentService, account, label: "BlitzKVM agent access") }
@@ -32,7 +37,11 @@ enum Keychain {
         return (items as? [[CFString: Any]] ?? []).compactMap { $0[kSecAttrAccount] as? String }
     }
 
-    private static func read(_ service: String, _ account: String) -> String? {
+    struct Unreadable: Error { let status: OSStatus }
+
+    private static func read(_ service: String, _ account: String) -> String? { try? find(service, account) }
+
+    private static func find(_ service: String, _ account: String) throws -> String? {
         let query: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: service,
@@ -41,7 +50,9 @@ enum Keychain {
             kSecMatchLimit: kSecMatchLimitOne,
         ]
         var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let data = item as? Data else { return nil }
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = item as? Data else { throw Unreadable(status: status) }
         return String(data: data, encoding: .utf8)
     }
 

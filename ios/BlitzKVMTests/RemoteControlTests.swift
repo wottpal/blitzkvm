@@ -303,6 +303,24 @@ final class RemoteKeyboardTests: XCTestCase {
         XCTAssertEqual(wire.keys, ["+E3", "+05", "-05", "-E3"])
     }
 
+    /// The same key on both keyboards: the old one's release isn't the new
+    /// one's.
+    func testKeyboardsDontReleaseEachOthersKeys() {
+        let k = keyboard()
+        k.press(0x04, from: .hardware)
+        k.isLive = false; k.isLive = true
+        wire.frames = []
+        k.press(0x04)
+        k.release(0x04, from: .hardware)
+        XCTAssertEqual(wire.keys, ["+04"])
+        k.press(0x04, from: .hardware)
+        k.release(0x04)
+        XCTAssertEqual(wire.keys, ["+04", "+04"])
+        k.release(0x04, from: .hardware)
+        XCTAssertEqual(wire.keys.last, "-04")
+        XCTAssertFalse(k.keysHeld)
+    }
+
     func testTypingSaysWhetherItGoesAnywhere() {
         let k = keyboard()
         XCTAssertTrue(k.type("a"))
@@ -398,6 +416,18 @@ final class KeyCaptureTests: XCTestCase {
         // What was there before.
         c.deleteBackward()
         XCTAssertEqual(deleted, 102)
+    }
+
+    /// After a click, Delete meets another text.
+    func testAMovedCaretEndsTheAccounting() {
+        let c = KeyCapture()
+        var deleted = 0
+        c.onEdit = { deleted += $0.deletions }
+        c.typedLength = { $0 == "…" ? 3 : 1 }
+        c.insertText("…")
+        c.forgetTyped()
+        c.deleteBackward()
+        XCTAssertEqual(deleted, 1)
     }
 
     func testComposedTextWaitsUntilItsFinal() {
@@ -496,33 +526,99 @@ final class ComputersTests: XCTestCase {
         XCTAssertEqual(again.existing(deviceID: "id-1", addresses: [])?.id, mine.id)
     }
 
-    /// The attack: a code on a screen with the ID of a saved JetKVM and a
-    /// stranger's address. The password doesn't go there unasked.
-    func testAScannedCodeCantRedirectAStoredPassword() {
-        let c = Computers(folder: folder), id = UUID().uuidString
-        let mine = Device(name: "Mac", addresses: ["192.168.1.40"], deviceID: id)
-        c.save(mine)
-        Keychain.setPassword("mine", account: c.account(of: mine))
-        defer { Keychain.deletePassword(account: c.account(of: mine)) }
-        // The same code again changes nothing.
-        XCTAssertNotNil(Keychain.password(account: c.account(of: c.add(mine, trusted: true)!)))
-        let updated = c.add(Device(name: "Mac", addresses: ["evil.example"], deviceID: id), trusted: true)!
-        XCTAssertEqual(updated.id, mine.id)
-        XCTAssertNil(Keychain.password(account: c.account(of: updated)))
+    /// Passwords in memory, with a keychain's ways to fail.
+    private final class FakePasswords {
+        var all: [String: String] = [:]
+        var failsToRead = false, failsToWrite = false, failsToDelete = false
+
+        var store: PasswordStore {
+            PasswordStore(read: { [self] in if failsToRead { throw CocoaError(.fileReadUnknown) }; return all[$0] },
+                          write: { [self] in if failsToWrite { return false }; all[$1] = $0; return true },
+                          delete: { [self] in if failsToDelete { return false }; all[$0] = nil; return true })
+        }
     }
 
-    /// A password moves with its computer once the JetKVM told its ID.
-    func testAPasswordFollowsTheLearnedID() {
-        let c = Computers(folder: folder), id = UUID().uuidString
+    /// The attack: a code on a screen with the ID of a saved JetKVM and a
+    /// stranger's address. The password doesn't go there unasked.
+    func testAScannedCodeCantRedirectAStoredPassword() throws {
+        let p = FakePasswords(), c = Computers(folder: folder, passwords: p.store)
+        let mine = Device(name: "Mac", addresses: ["192.168.1.40"], deviceID: "id-1")
+        c.save(mine)
+        c.setPassword("mine", of: mine)
+        // The same code again changes nothing.
+        XCTAssertEqual(c.password(of: try XCTUnwrap(c.add(mine, trusted: true))), "mine")
+        let bait = Device(name: "Mac", addresses: ["evil.example"], deviceID: "id-1")
+        // Not either when the old password can't be deleted, now or later.
+        p.failsToDelete = true
+        let updated = try XCTUnwrap(c.add(bait, trusted: true))
+        XCTAssertEqual(updated.id, mine.id)
+        XCTAssertNil(c.password(of: updated))
+        XCTAssertNil(Computers(folder: folder, passwords: p.store).password(of: updated))
+        // Entered again, it's used again.
+        c.setPassword("mine", of: updated)
+        XCTAssertEqual(c.password(of: updated), "mine")
+        p.failsToDelete = false
+        XCTAssertNotNil(c.add(Device(name: "Mac", addresses: ["other.example"], deviceID: "id-1"), trusted: true))
+        XCTAssertTrue(p.all.isEmpty)
+    }
+
+    func testAnAddressThatCantBeSavedCostsNoPassword() throws {
+        let p = FakePasswords(), c = Computers(folder: folder, passwords: p.store)
+        let mine = Device(name: "Mac", addresses: ["192.168.1.40"], deviceID: "id-1")
+        c.save(mine)
+        c.setPassword("mine", of: mine)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        XCTAssertNil(c.add(Device(name: "Mac", addresses: ["new.example"], deviceID: "id-1"), trusted: true))
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        XCTAssertEqual(c.password(of: mine), "mine")
+    }
+
+    /// A password moves with its computer once the JetKVM told its ID, and
+    /// isn't lost where that fails.
+    func testAPasswordFollowsTheLearnedID() throws {
+        let p = FakePasswords(), c = Computers(folder: folder, passwords: p.store)
         let d = Device(name: "Mac", addresses: ["mac.local"])
         c.save(d)
-        Keychain.setPassword("pw", account: c.account(of: d))
-        c.learned(deviceID: id, for: d.id)
-        let after = c.device(d.id)!
-        defer { Keychain.deletePassword(account: c.account(of: after)) }
-        XCTAssertEqual(after.deviceID, id)
-        XCTAssertEqual(Keychain.password(account: c.account(of: after)), "pw")
-        XCTAssertNil(Keychain.password(account: d.id))
+        c.setPassword("pw", of: d)
+        for fail in [\FakePasswords.failsToRead, \.failsToWrite] {
+            p[keyPath: fail] = true
+            c.learned(deviceID: "id-1", for: d.id)
+            p[keyPath: fail] = false
+            XCTAssertNil(c.device(d.id)?.deviceID)
+            XCTAssertEqual(c.password(of: d), "pw")
+        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        c.learned(deviceID: "id-1", for: d.id)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        XCTAssertEqual(c.password(of: try XCTUnwrap(c.device(d.id))), "pw")
+        c.learned(deviceID: "id-1", for: d.id)
+        let after = try XCTUnwrap(c.device(d.id))
+        XCTAssertEqual(after.deviceID, "id-1")
+        XCTAssertEqual(c.password(of: after), "pw")
+        XCTAssertEqual(p.all, ["id-1": "pw"])
+    }
+
+    /// The attack: while someone types the password, the session moves to an
+    /// address where another device answers. It gets neither the password
+    /// nor a say in which certificate counts.
+    func testAPasswordGoesOnlyToTheDeviceThatAsked() {
+        var login = Login()
+        login.asked(at: "https://mac.local", certificate: "genuine")
+        XCTAssertFalse(login.submit("secret", to: "http://evil.example"))
+        XCTAssertNil(login.password(for: "http://evil.example"))
+        XCTAssertNil(login.password(for: "https://mac.local"))
+
+        login.asked(at: "https://mac.local", certificate: "genuine")
+        XCTAssertTrue(login.submit("secret", to: "https://mac.local"))
+        XCTAssertNil(login.password(for: "http://evil.example"))
+        XCTAssertNil(login.certificate(for: "http://evil.example"))
+        XCTAssertEqual(login.password(for: "https://mac.local"), "secret")
+        XCTAssertEqual(login.certificate(for: "https://mac.local"), "genuine")
+        // Connected elsewhere: it isn't that one's password.
+        var moved = login
+        XCTAssertNil(moved.accepted(at: "http://evil.example"))
+        XCTAssertEqual(login.accepted(at: "https://mac.local"), "secret")
+        XCTAssertNil(login.password(for: "https://mac.local"))
     }
 
     /// Two JetKVMs that name the same broker: neither is taken for the one

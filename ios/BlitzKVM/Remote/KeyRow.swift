@@ -11,13 +11,24 @@ struct KeyRow: View {
     let hide: () -> Void
 
     static let line: CGFloat = 42
-    static func height(width: CGFloat) -> CGFloat { width < 600 ? line * 2 + 18 : line + 12 }
+    /// With the compose line open one row is enough, and the picture stays as
+    /// large as it was.
+    static func height(width: CGFloat, composing: Bool, isLow: Bool) -> CGFloat {
+        if composing, isLow { return 0 }
+        return width < 600 && !composing ? line * 2 + 18 : line + 12
+    }
 
     private var isNarrow: Bool { width < 600 }
 
     var body: some View {
         VStack(spacing: 6) {
-            if isNarrow {
+            if isNarrow, composing {
+                HStack(spacing: 6) {
+                    main
+                    tools
+                }
+                .frame(height: Self.line)
+            } else if isNarrow {
                 main.frame(height: Self.line)
                 HStack(spacing: 6) {
                     more
@@ -39,8 +50,11 @@ struct KeyRow: View {
 
     private var main: some View {
         var caps: [ComputerKeys.Cap] = [.named(HID.escape, "esc"), .symbol(HID.tab, "arrow.right.to.line", "Tab")]
-        caps += session.system == .mac ? [.modifier(.control), .modifier(.option), .modifier(.command)]
-            : [.modifier(.control), .modifier(.command), .modifier(.option)]
+        // A draft is typed at once: there's no key to hold these with.
+        if !(isNarrow && composing) {
+            caps += session.system == .mac ? [.modifier(.control), .modifier(.option), .modifier(.command)]
+                : [.modifier(.control), .modifier(.command), .modifier(.option)]
+        }
         if !isNarrow { caps.append(.modifier(.shift)) }
         caps += [.symbol(HID.left, "arrow.left", "Left"), .symbol(HID.down, "arrow.down", "Down"),
                  .symbol(HID.up, "arrow.up", "Up"), .symbol(HID.right, "arrow.right", "Right")]
@@ -81,7 +95,7 @@ struct KeyRow: View {
                     .foregroundStyle((page ?? 0) > 0 ? .black : .white)
                     .frame(width: 40)
                     .frame(maxHeight: .infinity)
-                    .background((page ?? 0) > 0 ? .white : .white.opacity(0.17), in: .rect(cornerRadius: 8, style: .continuous))
+                    .background((page ?? 0) > 0 ? .white : .white.opacity(0.1), in: .rect(cornerRadius: 8, style: .continuous))
                     .contentShape(.rect)
             }
             .buttonStyle(PressedStyle())
@@ -112,7 +126,14 @@ struct KeyRow: View {
          (HID.pageUp, "pgup", "Page Up"), (HID.pageDown, "pgdn", "Page Down")]
         + (1...12).map { (HID.function($0), "F\($0)", "F\($0)") } + [(HID.insert, "ins", "Insert")]
 
-    private var tools: some View {
+    private var tools: some View { KeyRowTools(composing: $composing, hide: hide) }
+}
+
+struct KeyRowTools: View {
+    @Binding var composing: Bool
+    let hide: () -> Void
+
+    var body: some View {
         HStack(spacing: 5) {
             ToolButton(symbol: "square.and.pencil", label: composing ? "Type Directly" : "Write First, Then Send", isOn: composing) {
                 composing.toggle()
@@ -128,6 +149,8 @@ struct KeyRow: View {
 /// a connection with a delay.
 struct ComposeLine: View {
     let session: RemoteSession
+    /// Beside the buttons, where there's no height for a row of keys.
+    var tools: KeyRowTools?
     @Binding var text: String
     @FocusState.Binding var focused: Bool
     /// A draft with characters the computer's keyboard doesn't have.
@@ -167,6 +190,7 @@ struct ComposeLine: View {
             }
             .buttonStyle(PressedStyle())
             .accessibilityLabel("Type It and Press Return")
+            if let tools { tools.frame(height: KeyRow.line) }
         }
         .disabled(!session.isConnected)
         .alert("Some characters can't be typed", isPresented: Binding(get: { incomplete != nil }, set: { if !$0 { incomplete = nil } }), presenting: incomplete) { i in

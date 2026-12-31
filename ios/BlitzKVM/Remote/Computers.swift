@@ -17,6 +17,9 @@ struct ComputerPreferences: Codable, Equatable {
     /// Its password is its own though its JetKVM gave the ID of another
     /// entry: whoever answers at an address can claim one.
     var keepsOwnPassword: Bool?
+    /// The stored password isn't used any more, until one is entered again:
+    /// an address was added that nobody has checked.
+    var asksPassword: Bool?
 }
 
 /// The saved computers: devices.json as on the Mac, passwords in the
@@ -31,10 +34,12 @@ final class Computers {
     private(set) var preferences: [String: ComputerPreferences] = [:]
     @ObservationIgnored private let store: DeviceStore
     @ObservationIgnored private let folder: URL
+    @ObservationIgnored private let passwords: PasswordStore
     @ObservationIgnored private var misses: [String: Int] = [:]
 
-    init(folder: URL = AppFolder.url) {
+    init(folder: URL = AppFolder.url, passwords: PasswordStore = .keychain) {
         self.folder = folder
+        self.passwords = passwords
         store = DeviceStore(url: folder.appendingPathComponent("devices.json"))
         devices = Self.sorted(store.devices)
         if let data = try? Data(contentsOf: folder.appendingPathComponent("phone.json")),
@@ -76,20 +81,22 @@ final class Computers {
         guard trusted, var known = existing(deviceID: new.deviceID, addresses: new.addresses) else {
             return save(new) ? new : nil
         }
-        let had = Set(known.addresses.map { $0.lowercased() }), before = account(of: known), password = Keychain.password(account: before)
+        let had = Set(known.addresses.map { $0.lowercased() })
         let isNew = new.addresses.contains { !had.contains($0.lowercased()) }
         known.addresses = new.addresses + known.addresses.filter { a in !new.addresses.contains { $0.lowercased() == a.lowercased() } }
         known.certificateSHA256 = known.certificateSHA256 ?? new.certificateSHA256
-        known.deviceID = known.deviceID ?? new.deviceID
-        let after = account(of: known)
-        // The password is gone before the new address is there, and in its
-        // new place before the old one is given up.
-        if isNew { Keychain.deletePassword(account: before) } else if before != after, let password, !Keychain.setPassword(password, account: after) { return nil }
+        // First the note that the password isn't to be used, then the
+        // address. The password itself goes last: whatever fails on the way,
+        // it's neither lost nor sent there.
+        let asked = preferences[known.id]?.asksPassword
+        if isNew, !update(known.id, { $0.asksPassword = true }) { return nil }
         guard save(known) else {
-            if isNew, let password { Keychain.setPassword(password, account: before) } else if before != after { Keychain.deletePassword(account: after) }
+            update(known.id) { $0.asksPassword = asked }
             return nil
         }
-        if !isNew, before != after { Keychain.deletePassword(account: before) }
+        if isNew, passwords.delete(account(of: known)) { update(known.id) { $0.asksPassword = nil } }
+        if let id = new.deviceID { learned(deviceID: id, for: known.id) }
+        known = self.device(known.id) ?? known
         return known
     }
 
@@ -98,23 +105,37 @@ final class Computers {
     /// first learned for.
     func account(of device: Device) -> String { preferences[device.id]?.keepsOwnPassword == true ? device.id : device.credentialAccount }
 
+    /// The JetKVM's password as it was last accepted, if it may be used.
+    func password(of device: Device) -> String? {
+        preferences[device.id]?.asksPassword == true ? nil : try? passwords.read(account(of: device))
+    }
+
+    /// Nil forgets it. False when that couldn't be done.
+    @discardableResult
+    func setPassword(_ password: String?, of device: Device) -> Bool {
+        let account = account(of: device)
+        guard password.map({ passwords.write($0, account) }) ?? passwords.delete(account) else { return false }
+        return update(device.id) { $0.asksPassword = nil }
+    }
+
     /// The JetKVM told its ID, which pins it from now on. When another entry
-    /// has the same, this one keeps a password of its own.
+    /// has the same, this one keeps a password of its own. Its password is
+    /// in the new place before the old one is given up; where that fails, it
+    /// stays as it is, and the next connection tries again.
     func learned(deviceID: String, for id: String) {
         guard var device = device(id), device.deviceID == nil else { return }
-        let before = account(of: device), password = Keychain.password(account: before)
+        let before = account(of: device)
+        guard let password = try? passwords.read(before).map(Optional.some) ?? .some(nil) else { return }
         // First the note that it isn't the other's password, then the ID.
         if devices.contains(where: { $0.id != id && $0.deviceID == deviceID }), !update(id, { $0.keepsOwnPassword = true }) { return }
         device.deviceID = deviceID
         let after = account(of: device)
-        // Without its password in the new place, it stays as it is, and the
-        // next connection tries again.
-        if before != after, let password, !Keychain.setPassword(password, account: after) { return }
+        if before != after, let password, !passwords.write(password, after) { return }
         guard save(device) else {
-            if before != after { Keychain.deletePassword(account: after) }
+            if before != after, password != nil { _ = passwords.delete(after) }
             return
         }
-        if before != after { Keychain.deletePassword(account: before) }
+        if before != after { _ = passwords.delete(before) }
     }
 
     /// False when it couldn't be written: then all stays as it was.
@@ -125,7 +146,8 @@ final class Computers {
     func remove(_ device: Device) -> Bool {
         let account = account(of: device)
         guard commit({ $0.remove(id: device.id) }) else { return false }
-        if !store.uses(credentialAccount: account) || account == device.id { Keychain.deletePassword(account: account) }
+        if !store.uses(credentialAccount: account) || account == device.id { _ = passwords.delete(account) }
+        _ = passwords.delete(device.id)
         try? FileManager.default.removeItem(at: pictureURL(device.id))
         pictures[device.id] = nil
         preferences[device.id] = nil
