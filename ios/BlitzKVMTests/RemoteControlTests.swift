@@ -321,6 +321,26 @@ final class RemoteKeyboardTests: XCTestCase {
         XCTAssertFalse(k.keysHeld)
     }
 
+    func testOnlyTheTextFieldsOwnEditsKeepItsAccounting() {
+        let k = keyboard()
+        var moved = 0
+        k.onKey = { moved += 1 }
+        k.apply(TextEdit(from: "teh", to: "the"))
+        XCTAssertEqual(moved, 0)
+        k.type("abc")
+        k.tap(HID.left)
+        k.chord(.command, 0x04)
+        XCTAssertEqual(moved, 3)
+    }
+
+    func testReleasingModifiersForADraft() {
+        let k = keyboard()
+        k.modifierDown(.command); k.modifierUp(.command); k.modifierDown(.command); k.modifierUp(.command)
+        k.releaseModifiers()
+        XCTAssertEqual(wire.keys, ["+E3", "-E3"])
+        XCTAssertTrue(k.modifiers.active.isEmpty)
+    }
+
     func testTypingSaysWhetherItGoesAnywhere() {
         let k = keyboard()
         XCTAssertTrue(k.type("a"))
@@ -512,17 +532,17 @@ final class ComputersTests: XCTestCase {
 
         let added = try XCTUnwrap(c.add(shown.device, trusted: false))
         XCTAssertNotEqual(added.id, mine.id)
-        XCTAssertNotEqual(c.account(of: added), c.account(of: mine))
+        XCTAssertNotEqual(added.credentialAccount, mine.credentialAccount)
         XCTAssertEqual(c.device(mine.id)?.addresses, ["192.168.1.40"])
         // Connected, the stranger claims the ID. It's pinned, and still the
         // next connection doesn't use the stored password.
         c.learned(deviceID: "id-1", for: added.id)
         let stranger = try XCTUnwrap(c.device(added.id))
         XCTAssertEqual(stranger.deviceID, "id-1")
-        XCTAssertNotEqual(c.account(of: stranger), c.account(of: mine))
+        XCTAssertNotEqual(stranger.credentialAccount, mine.credentialAccount)
         // Nor does it after a restart, and a code for the ID means mine.
         let again = Computers(folder: folder)
-        XCTAssertNotEqual(again.account(of: stranger), again.account(of: mine))
+        XCTAssertNotEqual(again.device(stranger.id)?.credentialAccount, mine.credentialAccount)
         XCTAssertEqual(again.existing(deviceID: "id-1", addresses: [])?.id, mine.id)
     }
 
@@ -553,6 +573,9 @@ final class ComputersTests: XCTestCase {
         let updated = try XCTUnwrap(c.add(bait, trusted: true))
         XCTAssertEqual(updated.id, mine.id)
         XCTAssertNil(c.password(of: updated))
+        XCTAssertNil(Computers(folder: folder, passwords: p.store).password(of: updated))
+        // Nor when the preferences can't be read.
+        try Data("?".utf8).write(to: folder.appendingPathComponent("phone.json"))
         XCTAssertNil(Computers(folder: folder, passwords: p.store).password(of: updated))
         // Entered again, it's used again.
         c.setPassword("mine", of: updated)
@@ -598,18 +621,43 @@ final class ComputersTests: XCTestCase {
         XCTAssertEqual(p.all, ["id-1": "pw"])
     }
 
+    /// The session knows the ID though it couldn't be saved: a password
+    /// entered then is kept where the entry's is, and moves with it later.
+    func testAPasswordEnteredBeforeTheIDIsSavedIsKept() throws {
+        let p = FakePasswords(), c = Computers(folder: folder, passwords: p.store)
+        let mine = Device(name: "Mac", addresses: ["a"], deviceID: "id-1"), d = Device(name: "Other", addresses: ["b"])
+        c.save(mine); c.save(d)
+        c.setPassword("mine", of: mine); c.setPassword("old", of: d)
+        p.failsToRead = true
+        c.learned(deviceID: "id-1", for: d.id)
+        p.failsToRead = false
+        var asTheSessionHasIt = d
+        asTheSessionHasIt.deviceID = "id-1"
+        c.setPassword("new", of: asTheSessionHasIt)
+        c.learned(deviceID: "id-1", for: d.id)
+        XCTAssertEqual(c.password(of: d), "new")
+        XCTAssertEqual(c.password(of: mine), "mine")
+    }
+
     /// The attack: while someone types the password, the session moves to an
     /// address where another device answers. It gets neither the password
     /// nor a say in which certificate counts.
     func testAPasswordGoesOnlyToTheDeviceThatAsked() {
         var login = Login()
         login.asked(at: "https://mac.local", certificate: "genuine")
-        XCTAssertFalse(login.submit("secret", to: "http://evil.example"))
+        XCTAssertFalse(login.submit("secret", for: login.prompt, to: "http://evil.example"))
         XCTAssertNil(login.password(for: "http://evil.example"))
         XCTAssertNil(login.password(for: "https://mac.local"))
 
         login.asked(at: "https://mac.local", certificate: "genuine")
-        XCTAssertTrue(login.submit("secret", to: "https://mac.local"))
+        // Typed for a prompt that has been replaced by another device's.
+        let first = login.prompt
+        login.asked(at: "http://evil.example", certificate: nil)
+        XCTAssertFalse(login.submit("secret", for: first, to: "http://evil.example"))
+        XCTAssertNil(login.password(for: "http://evil.example"))
+
+        login.asked(at: "https://mac.local", certificate: "genuine")
+        XCTAssertTrue(login.submit("secret", for: login.prompt, to: "https://mac.local"))
         XCTAssertNil(login.password(for: "http://evil.example"))
         XCTAssertNil(login.certificate(for: "http://evil.example"))
         XCTAssertEqual(login.password(for: "https://mac.local"), "secret")
@@ -672,7 +720,7 @@ final class ComputersTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
         c.learned(deviceID: "id-1", for: other.id)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
-        XCTAssertNotEqual(c.account(of: try XCTUnwrap(c.device(other.id))), c.account(of: mine))
+        XCTAssertNotEqual(try XCTUnwrap(c.device(other.id)).credentialAccount, mine.credentialAccount)
     }
 
     func testAddressesAreCheckedAsTheyreTyped() {

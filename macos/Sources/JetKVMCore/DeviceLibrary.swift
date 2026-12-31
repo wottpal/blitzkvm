@@ -35,6 +35,13 @@ public struct Device: Codable, Equatable, Identifiable, Sendable {
     public var setup: SetupSummary?
     /// Clipboard sync with the remote Mac, once set up (JetKVM Setup).
     public var clipboardSync: ClipboardSync?
+    /// The iPhone app: its password is its own though its JetKVM gave the ID
+    /// of another entry. Whoever answers at an address can claim one.
+    public var keepsOwnPassword: Bool?
+    /// The iPhone app: the stored password isn't used until one is entered
+    /// again, since an address was added that nobody has checked. Here, with
+    /// the addresses, so neither is ever saved without the other.
+    public var asksPassword: Bool?
 
     /// Every stored property: one left out here would be lost on saving
     /// (testEveryDevicePropertyIsSaved). DeviceStore tells by them which keys
@@ -42,6 +49,7 @@ public struct Device: Codable, Equatable, Identifiable, Sendable {
     enum CodingKeys: String, CodingKey, CaseIterable {
         case id, name, addresses, deviceID, certificateSHA256, modifierProfile, viewMode, exactPixelScaling
         case matchWindowScale, matchWindowRefresh, autoQuality, qualityLevel, invertScroll, lastConnected, setup, clipboardSync
+        case keepsOwnPassword, asksPassword
     }
 
     public init(id: String = UUID().uuidString, name: String, addresses: [String], deviceID: String? = nil,
@@ -89,7 +97,7 @@ public struct Device: Codable, Equatable, Identifiable, Sendable {
     /// Key under which the password is stored: the device ID when known
     /// (the secret follows the device across address changes), otherwise
     /// this entry's stable local ID.
-    public var credentialAccount: String { deviceID ?? id }
+    public var credentialAccount: String { keepsOwnPassword == true ? id : deviceID ?? id }
 
     /// Splits "a, b c" into a clean address list.
     public static func parseAddresses(_ text: String) -> [String] {

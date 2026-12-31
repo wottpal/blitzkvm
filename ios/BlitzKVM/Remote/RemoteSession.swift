@@ -27,7 +27,8 @@ final class RemoteSession: Identifiable {
     private(set) var route: String?
     private(set) var roundTrip: Int?
     private(set) var videoSize = CGSize.zero
-    var needsPassword = false
+    /// The prompt on screen (Login.prompt).
+    var prompt: Int?
     private(set) var wrongPassword = false
     /// A short confirmation over the picture.
     private(set) var toast: String?
@@ -120,7 +121,7 @@ final class RemoteSession: Identifiable {
             // The new engine connects by itself; until then there is no
             // session, for the views neither.
             self.setLive(false)
-            self.needsPassword = false
+            self.prompt = nil
             if self.isConnected { self.audio.streamEnded() }
             self.snapshot = SessionSnapshot(Phase: "reconnecting", Status: "")
             self.tick()
@@ -229,10 +230,10 @@ final class RemoteSession: Identifiable {
         if new.Phase == "auth_failed", was.Phase != "auth_failed", !new.Status.contains("locked") {
             wrongPassword = login.password(for: address) != nil || password != nil
             login.asked(at: address, certificate: new.MetCertSHA256)
-            needsPassword = true
+            prompt = login.prompt
         }
         // The prompt is the attempt's that asked.
-        if new.Phase != "auth_failed", needsPassword { needsPassword = false }
+        if new.Phase != "auth_failed", prompt != nil { prompt = nil }
         if new.Phase == "connected", was.Phase != "connected" || new.ConnectedAt != was.ConnectedAt {
             // Also after a drop too short to be seen.
             dropInput()
@@ -253,12 +254,11 @@ final class RemoteSession: Identifiable {
         // session before ends in the engine.
         engine.send(command: EngineCommand(cmd: "acceptInput", connectedAt: snapshot.ConnectedAt))
         setLive(true)
-        needsPassword = false
-        if let accepted = login.accepted(at: address) {
-            // Kept only once the JetKVM took it.
-            password = accepted
-            computers.setPassword(accepted, of: device)
-        }
+        prompt = nil
+        // Kept only once the JetKVM took it, and again should that have
+        // failed the last time.
+        if let accepted = login.accepted(at: address) { password = accepted }
+        if let password, computers.password(of: device) != password { computers.setPassword(password, of: device) }
         device.lastConnected = Date()
         saveDevice()
         // Left behind by a session that ended without putting it back (the
@@ -308,10 +308,11 @@ final class RemoteSession: Identifiable {
         device = saved
     }
 
-    func submit(password: String) {
-        needsPassword = false
-        // Another address answers by now: it asks itself.
-        _ = login.submit(password, to: address)
+    func submit(password: String, for prompt: Int) {
+        self.prompt = nil
+        // Typed for another prompt, or another address answers by now: it's
+        // asked again.
+        _ = login.submit(password, for: prompt, to: address)
         // A second wrong one is news again.
         snapshot = SessionSnapshot(Phase: "connecting", Status: "")
         notice = connecting
@@ -325,10 +326,10 @@ final class RemoteSession: Identifiable {
             notice = waitReason()
             find()
         case .wake: wake()
-        case .password: needsPassword = true
+        case .password: prompt = login.prompt
         case .trustCertificate:
             device.certificateSHA256 = nil
-            login = Login()
+            login.end()
             saveDevice()
             connect()
         }
@@ -390,7 +391,7 @@ final class RemoteSession: Identifiable {
             return Notice(title: "In use elsewhere", detail: "Another app or browser took over \(name). Connecting again ends that session.",
                           symbol: "person.2.fill", busy: false, action: .reconnect)
         case "auth_failed":
-            guard snapshot.Status.contains("locked") else { return needsPassword ? nil : Notice(title: "Password needed", detail: "\(name)'s JetKVM asks for its password.", symbol: "lock.fill", busy: false, action: .password) }
+            guard snapshot.Status.contains("locked") else { return prompt != nil ? nil : Notice(title: "Password needed", detail: "\(name)'s JetKVM asks for its password.", symbol: "lock.fill", busy: false, action: .password) }
             return Notice(title: "Too many wrong passwords", detail: snapshot.Status.prefix(1).uppercased() + snapshot.Status.dropFirst() + ".",
                           symbol: "lock.fill", busy: false, action: .reconnect)
         default:

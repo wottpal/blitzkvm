@@ -77,21 +77,25 @@ struct SessionView: View {
             @unknown default: break
             }
         }
+        // What was typed for one prompt isn't for the next.
+        .onChange(of: session.prompt) { password = "" }
         .onChange(of: composing) { _, on in
+            // A modifier left on would go with the draft, and its key is gone.
+            if on { session.keyboard.releaseModifiers() }
             if on { composeFocused = true } else { session.stage.capture.becomeFirstResponder() }
         }
         .onChange(of: composeFocused) { _, on in
             // Put away by iOS (a swipe, a connected keyboard).
             if !on, composing { composing = false }
         }
-        .alert("Password for \(session.device.name)", isPresented: Binding(get: { session.needsPassword }, set: { session.needsPassword = $0 })) {
+        .alert("Password for \(session.device.name)", isPresented: Binding(get: { session.prompt != nil }, set: { if !$0 { session.prompt = nil } }), presenting: session.prompt) { prompt in
             SecureField("Password", text: $password)
             Button("Connect") {
-                session.submit(password: password)
+                session.submit(password: password, for: prompt)
                 password = ""
             }
             Button("Cancel", role: .cancel) { close() }
-        } message: {
+        } message: { _ in
             Text(session.wrongPassword ? "That password wasn't right. It's the JetKVM's own, not the computer's." : "The JetKVM's own password, not the computer's. It stays in this iPhone's keychain.")
         }
         .confirmationDialog("Disconnect and discard what you wrote?", isPresented: $askDiscard, titleVisibility: .visible) {
@@ -498,7 +502,7 @@ private struct PictureHint: View {
                 .accessibilityElement(children: .combine)
                 .frame(maxHeight: .infinity, alignment: .bottom)
             } else if let next = Self.left(used).first {
-                Label(next == .move ? "Slide on the picture to move the pointer" : next.text, systemImage: next.symbol)
+                Label(next == .move ? "Slide on the picture to move, tap to click" : next.text, systemImage: next.symbol)
                     .font(.subheadline)
                     .lineLimit(2)
                     .frame(maxWidth: .infinity)

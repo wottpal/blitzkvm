@@ -106,6 +106,8 @@ final class RemoteKeyboard {
 
     func modifierCancelled(_ key: ModifierKeys.Key) { apply(modifiers.cancel(key)) }
 
+    func releaseModifiers() { apply(modifiers.releaseAll()) }
+
     /// A key or a click used up the modifiers meant for one.
     func consumeModifiers() { apply(modifiers.consume()) }
 
@@ -119,6 +121,13 @@ final class RemoteKeyboard {
     /// session to type it in.
     @discardableResult
     func type(_ text: String) -> Bool {
+        // Not from the text field: that one doesn't know of it.
+        onKey()
+        return typeOut(text)
+    }
+
+    @discardableResult
+    private func typeOut(_ text: String) -> Bool {
         guard isLive else { return false }
         guard !text.isEmpty else { return true }
         onInput()
@@ -160,7 +169,7 @@ final class RemoteKeyboard {
     func apply(_ edit: TextEdit) {
         guard isLive, !edit.isEmpty else { return }
         for _ in 0..<edit.deletions { strike(HID.backspace) }
-        type(edit.insertion)
+        typeOut(edit.insertion)
     }
 
     /// Stops typing; what's down goes up.
