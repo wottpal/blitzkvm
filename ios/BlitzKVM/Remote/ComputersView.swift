@@ -93,7 +93,7 @@ private struct ComputerCard: View {
     }
 
     private func picture(dimmed: Bool) -> some View {
-        Color(white: 0.11)
+        Rectangle().fill(Color(.secondarySystemFill))
             .aspectRatio(16 / 10, contentMode: .fit)
             .overlay {
                 if let image = model.computers.pictures[device.id] {
@@ -103,7 +103,7 @@ private struct ComputerCard: View {
                 } else {
                     Image(systemName: device.profile == .pc ? "desktopcomputer" : "macmini")
                         .font(.system(size: 44, weight: .light))
-                        .foregroundStyle(.white.opacity(0.4))
+                        .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
                 }
             }

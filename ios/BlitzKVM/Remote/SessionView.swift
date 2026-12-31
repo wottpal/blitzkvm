@@ -388,7 +388,7 @@ private struct ClickButton: View {
         RoundedRectangle(cornerRadius: 14, style: .continuous)
             .fill(.white.opacity(isDown ? 0.3 : 0.1))
             .overlay {
-                Image(systemName: button == .left ? "computermouse" : "contextualmenu.and.cursorarrow")
+                Image(systemName: button == .left ? "cursorarrow.click" : "contextualmenu.and.cursorarrow")
                     .accessibilityHidden(true)
                     .font(.system(size: 17, weight: .medium))
                     .foregroundStyle(.white.opacity(0.75))
