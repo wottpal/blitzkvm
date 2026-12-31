@@ -1,28 +1,26 @@
 import ApprovalKit
 import SwiftUI
 
-/// The paired JetKVMs.
+/// The JetKVMs this iPhone answers requests for.
 struct DevicesView: View {
     @Environment(AppModel.self) private var model
     @EnvironmentObject private var center: ApprovalCenter
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if center.brokers.isEmpty {
-                    NotPairedView()
-                } else {
-                    List(center.brokers) { b in
-                        NavigationLink(value: b.id) { BrokerRow(broker: b) }
-                    }
+        Group {
+            if center.brokers.isEmpty {
+                NotPairedView()
+            } else {
+                List(center.brokers) { b in
+                    NavigationLink { BrokerDetailView(brokerID: b.id) } label: { BrokerRow(broker: b) }
                 }
             }
-            .navigationTitle("Devices")
-            .navigationDestination(for: String.self) { BrokerDetailView(brokerID: $0) }
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button { model.startPairing() } label: { Label("Pair JetKVM", systemImage: "plus") }
-                }
+        }
+        .navigationTitle("Approvals")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button { model.startPairing() } label: { Label("Pair JetKVM", systemImage: "plus") }
             }
         }
     }

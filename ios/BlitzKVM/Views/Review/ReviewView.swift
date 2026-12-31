@@ -6,6 +6,7 @@ import SwiftUI
 /// `ReviewProps`.
 struct ReviewView: View {
     let requestID: String
+    @Environment(AppModel.self) private var model
     @Environment(ApproverSession.self) private var session
     @EnvironmentObject private var center: ApprovalCenter
     @State private var busy: ReviewProps.Action?
@@ -30,6 +31,14 @@ struct ReviewView: View {
         }
         .navigationTitle("Review")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            // When the picture isn't enough: the computer itself.
+            if model.remote == nil, let broker = request?.brokerID, let device = model.computers.device(broker: broker) {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Open \(device.name)'s Screen", systemImage: "play.display") { model.open(device) }
+                }
+            }
+        }
         // Polls while the request waits; an answered one has nothing to fetch.
         .task(id: request?.isPending == true) {
             if request?.isPending == true { await session.poll(every: 3) }

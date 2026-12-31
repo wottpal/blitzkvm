@@ -18,7 +18,11 @@ public struct ComputerKeys: Sendable {
         public var cap: Cap
         /// In units of the 15 a row has, and of its row's height.
         public var x, width: CGFloat
-        public var y: CGFloat = 0, height: CGFloat = 1
+        public var y, height: CGFloat
+
+        public init(id: String, cap: Cap, x: CGFloat, width: CGFloat, y: CGFloat = 0, height: CGFloat = 1) {
+            (self.id, self.cap, self.x, self.width, self.y, self.height) = (id, cap, x, width, y, height)
+        }
 
         public var usage: UInt8 {
             switch cap {

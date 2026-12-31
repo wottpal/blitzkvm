@@ -22,10 +22,10 @@ enum DemoData {
     /// 4 unlock, 5 an answered 1Password prompt.
     static var openIndex: Int? { argument("-demo-open").flatMap(Int.init) }
 
-    /// `-demo-screen devices|settings` starts on that tab.
+    /// `-demo-screen requests|settings` starts on that tab.
     static var screen: AppModel.Screen? {
         switch argument("-demo-screen") {
-        case "devices": .devices
+        case "requests": .requests
         case "settings": .settings
         default: nil
         }

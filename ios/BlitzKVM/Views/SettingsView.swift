@@ -4,6 +4,73 @@ import UserNotifications
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                ControlSettings()
+                if let session = model.session { ApprovalSettings().approvals(session) }
+                about
+            }
+            .navigationTitle("Settings")
+            .task { await model.refreshNotificationStatus() }
+        }
+    }
+
+    private var about: some View {
+        Section("About") {
+            LabeledContent("Version", value: Self.version)
+            if let url = URL(string: "https://github.com/wottpal/blitzkvm") {
+                Link("Source Code", destination: url)
+            }
+        }
+    }
+
+    private static var version: String {
+        let info = Bundle.main.infoDictionary
+        let short = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        return "\(short) (\(build))"
+    }
+}
+
+/// How this iPhone controls computers.
+private struct ControlSettings: View {
+    @Environment(AppModel.self) private var model
+    @AppStorage("pointerSpeed") private var speed = 1.0
+    @State private var haptics = Haptics.enabled
+    @State private var faceID = AppModel.asksFaceIDToConnect
+    @State private var pictures = Computers.keepsPictures
+
+    var body: some View {
+        Section("Control") {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Pointer Speed")
+                Slider(value: $speed, in: 0.5...2, step: 0.1) { Text("Pointer Speed") } minimumValueLabel: {
+                    Image(systemName: "tortoise").foregroundStyle(.secondary)
+                } maximumValueLabel: {
+                    Image(systemName: "hare").foregroundStyle(.secondary)
+                }
+            }
+            Toggle("Haptic Feedback", isOn: $haptics).onChange(of: haptics) { _, on in Haptics.enabled = on }
+        }
+        Section {
+            Toggle("Ask for Face ID to Connect", isOn: $faceID).onChange(of: faceID) { _, on in AppModel.asksFaceIDToConnect = on }
+            Toggle("Show Last Pictures", isOn: $pictures).onChange(of: pictures) { _, on in
+                Computers.keepsPictures = on
+                if !on { model.computers.forgetPictures() }
+            }
+        } header: {
+            Text("Privacy")
+        } footer: {
+            Text("The last picture of each computer is small, stays on this iPhone and is encrypted while it's locked.")
+        }
+    }
+}
+
+/// Everything about approving a computer's requests.
+private struct ApprovalSettings: View {
+    @Environment(AppModel.self) private var model
     @Environment(ApproverSession.self) private var session
     @EnvironmentObject private var center: ApprovalCenter
     @State private var name = ""
@@ -11,18 +78,16 @@ struct SettingsView: View {
     @State private var resetting = false
 
     var body: some View {
-        NavigationStack {
-            Form {
-                passwords
-                notifications
-                thisIPhone
-                about
+        Section("Approvals") {
+            NavigationLink { DevicesView() } label: {
+                LabeledContent("Paired JetKVMs", value: center.brokers.isEmpty ? "None" : "\(center.brokers.count)")
             }
-            .navigationTitle("Settings")
-            .task { await model.refreshNotificationStatus() }
+        }
+        passwords
+        notifications
+        thisIPhone
             .onAppear { name = session.name }
             .onDisappear { session.rename(name) }
-        }
     }
 
     private var passwords: some View {
@@ -134,22 +199,6 @@ struct SettingsView: View {
         } footer: {
             Text("Owners see this name when the iPhone asks to pair. A JetKVM keeps the name it was paired with.")
         }
-    }
-
-    private var about: some View {
-        Section("About") {
-            LabeledContent("Version", value: Self.version)
-            if let url = URL(string: "https://github.com/wottpal/blitzkvm") {
-                Link("Source Code", destination: url)
-            }
-        }
-    }
-
-    private static var version: String {
-        let info = Bundle.main.infoDictionary
-        let short = info?["CFBundleShortVersionString"] as? String ?? "?"
-        let build = info?["CFBundleVersion"] as? String ?? "?"
-        return "\(short) (\(build))"
     }
 
     private func openNotificationSettings() {

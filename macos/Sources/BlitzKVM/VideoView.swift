@@ -1409,9 +1409,15 @@ class VideoView: PlatformView {
     /// Renders the current frame into an offscreen `width`×`height` target in
     /// the layer's format (the pipelines are built for it); returns its
     /// bgr10a2 pixels, row by row.
-    func renderOffscreen(width w: Int, height h: Int) -> [UInt32]? {
+    func renderOffscreen(width w: Int, height h: Int) -> [UInt32]? { renderOffscreen(width: w, height: h, whole: false) }
+
+    /// The whole picture in a target of its shape, whatever part shows.
+    func renderWhole(width w: Int, height h: Int) -> [UInt32]? { renderOffscreen(width: w, height: h, whole: true) }
+
+    private func renderOffscreen(width w: Int, height h: Int, whole: Bool) -> [UInt32]? {
         renderQueue.sync {
-            let s = state.withLock { $0 }
+            var s = state.withLock { $0 }
+            if whole { s.viewport = VideoLayout(x: 0, y: 0, width: Double(w), height: Double(h), nearest: false) }
             guard w > 0, h > 0, let commandBuffer = commandQueue.makeCommandBuffer() else { return nil }
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: metalLayer.pixelFormat, width: w, height: h, mipmapped: false)
             descriptor.usage = [.renderTarget, .shaderRead]

@@ -3,43 +3,46 @@ import SwiftUI
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
-
-    var body: some View {
-        if let session = model.session {
-            MainTabs()
-                .environment(session)
-                .environmentObject(session.center)
-        } else {
-            KeysUnavailableView(message: model.keysError ?? "The approval keys aren't loaded.") { model.loadKeys() }
-        }
-    }
-}
-
-private struct MainTabs: View {
-    @Environment(AppModel.self) private var model
-    @Environment(ApproverSession.self) private var session
-    @EnvironmentObject private var center: ApprovalCenter
+    @Namespace private var zoom
 
     var body: some View {
         @Bindable var model = model
         TabView(selection: $model.screen) {
-            Tab("Requests", systemImage: "checkmark.shield", value: AppModel.Screen.requests) {
-                RequestsView()
+            Tab("Computers", systemImage: "desktopcomputer", value: AppModel.Screen.computers) {
+                ComputersView(zoom: zoom)
             }
-            .badge(center.requests.filter(\.isPending).count)
-            Tab("Devices", systemImage: "rectangle.connected.to.line.below", value: AppModel.Screen.devices) {
-                DevicesView()
+            if let session = model.session {
+                Tab("Requests", systemImage: "checkmark.shield", value: AppModel.Screen.requests) {
+                    RequestsView().approvals(session)
+                }
+                .badge(pending(session))
+            } else {
+                // Without its keys the app still controls computers.
+                Tab("Requests", systemImage: "checkmark.shield", value: AppModel.Screen.requests) {
+                    KeysUnavailableView(message: model.keysError ?? "The approval keys aren't loaded.") { model.loadKeys() }
+                }
             }
             Tab("Settings", systemImage: "gearshape", value: AppModel.Screen.settings) {
                 SettingsView()
             }
         }
         .sheet(item: $model.pairingSheet) { sheet in
-            PairView(invite: sheet.invite)
-                .environment(model)
-                .environment(session)
-                .environmentObject(center)
+            if let session = model.session { PairView(invite: sheet.invite).environment(model).approvals(session) }
         }
+        .fullScreenCover(item: Binding(get: { model.remote }, set: { if $0 == nil { model.closeRemote() } })) { session in
+            SessionView(session: session) { model.closeRemote() }
+                .environment(model)
+                .navigationTransition(.zoom(sourceID: session.id, in: zoom))
+                .interactiveDismissDisabled()
+        }
+    }
+
+    private func pending(_ session: ApproverSession) -> Int { session.center.requests.filter(\.isPending).count }
+}
+
+extension View {
+    func approvals(_ session: ApproverSession) -> some View {
+        environment(session).environmentObject(session.center)
     }
 }
 

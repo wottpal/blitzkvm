@@ -1,5 +1,6 @@
 import ApprovalKit
 import Foundation
+import JetKVMCore
 import LocalAuthentication
 import Observation
 import UIKit
@@ -12,15 +13,19 @@ struct PairingSheet: Identifiable {
     var invite: PairingInvite?
 }
 
-/// The app: loads the approver's keys, routes notifications and links, and
-/// holds the navigation state they change.
+/// The app: the saved computers and the open session, the approver's keys,
+/// and the navigation state that notifications and links change.
 @MainActor @Observable
 final class AppModel {
     static let shared = AppModel()
 
-    enum Screen: Hashable { case requests, devices, settings }
+    enum Screen: Hashable { case computers, requests, settings }
 
-    var screen: Screen = .requests
+    var screen: Screen = .computers
+    let computers = Computers()
+    /// The computer on screen.
+    private(set) var remote: RemoteSession?
+    var adding: AddRequest?
     /// A request to open (a notification was tapped).
     var openRequest: String?
     var pairingSheet: PairingSheet?
@@ -67,6 +72,35 @@ final class AppModel {
         loadKeys()
     }
 
+    // MARK: Remote control
+
+    static var asksFaceIDToConnect: Bool {
+        get { UserDefaults.standard.bool(forKey: "asksFaceIDToConnect") }
+        set { UserDefaults.standard.set(newValue, forKey: "asksFaceIDToConnect") }
+    }
+
+    func open(_ device: Device) {
+        guard remote == nil else { return }
+        guard Self.asksFaceIDToConnect else { return start(device) }
+        Task {
+            // The passcode too: a mask or a wet finger shouldn't lock you out.
+            if (try? await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Connect to \(device.name)")) == true { start(device) }
+        }
+    }
+
+    private func start(_ device: Device) {
+        guard remote == nil else { return }
+        let session = RemoteSession(device: device, computers: computers)
+        remote = session
+        session.start()
+    }
+
+    func closeRemote() {
+        guard let session = remote else { return }
+        remote = nil
+        Task { await session.end() }
+    }
+
     // MARK: Lifecycle
 
     func launched() {
@@ -92,8 +126,14 @@ final class AppModel {
     // MARK: Routing
 
     func open(url: URL) {
+        if let invite = DeviceInvite(url.absoluteString) {
+            // A link can come from anywhere: it's shown, and added by hand.
+            screen = .computers
+            if remote == nil { adding = AddRequest(invite: invite) }
+            return
+        }
         guard let invite = PairingCode.invite(from: url.absoluteString) else { return }
-        screen = .devices
+        screen = .requests
         pairingSheet = PairingSheet(invite: invite)
     }
 
