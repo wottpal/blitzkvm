@@ -1,7 +1,7 @@
 # BlitzKVM for iPhone
 
 Shows and controls the computers behind your JetKVMs, and approves what they ask for. How to use it is in the
-[README](../README.md#on-the-iphone); this is for those who build it.
+[guide](../docs/GUIDE.md#on-the-iphone); this is for those who build it.
 
 - **Remote control** connects straight to the JetKVM, in the local network or over a VPN, with the same Go engine
   as the Mac app. The engine runs inside the app (`cmd/blitzkvm-mobile`, a C library) and speaks the same frames,

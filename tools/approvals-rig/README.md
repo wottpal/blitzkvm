@@ -1,6 +1,6 @@
 # approvals-rig
 
-An end-to-end test runner for BlitzKVM's [remote approvals](../../README.md#remote-approvals) on real hardware: a JetKVM in front of a Mac. It triggers harmless requests on the remote Mac, answers them as an approver of its own, and records what happened, so a failure ("the click landed in the wrong place", "nothing was typed", "the prompt wasn't detected") becomes a case with times, statuses and pictures.
+An end-to-end test runner for BlitzKVM's [remote approvals](../../docs/GUIDE.md#remote-approvals) on real hardware: a JetKVM in front of a Mac. It triggers harmless requests on the remote Mac, answers them as an approver of its own, and records what happened, so a failure ("the click landed in the wrong place", "nothing was typed", "the prompt wasn't detected") becomes a case with times, statuses and pictures.
 
 It is opt-in. Nothing in `make check` or a normal build runs it: the screen scenarios show prompts on the remote Mac's screen and let the JetKVM click and type there.
 

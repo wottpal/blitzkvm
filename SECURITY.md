@@ -20,7 +20,7 @@ In scope: the macOS app, its helper (`blitzkvm-engine`), the BlitzKVM firmware c
 - an approval taking effect without a valid signature from a current approver's presence key (sudo, `blitzkvm-remote confirm`), or a password typed outside the approved request (another window, twice, or without daemon-checked evidence);
 - the relay, the JetKVM or anyone on the network reading a password or a request's details, or adding an approver without an owner's signature.
 
-How the app protects sessions is described in the README under [Privacy and security](README.md#privacy-and-security) and [Architecture](README.md#architecture).
+How the app protects sessions is described in the README under [Privacy and security](docs/PRIVACY.md) and [Architecture](README.md#architecture).
 
 Known limits of remote approvals, not vulnerabilities by themselves (reports that go past them are welcome):
 
