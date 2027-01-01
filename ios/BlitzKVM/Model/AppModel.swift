@@ -37,6 +37,9 @@ final class AppModel {
 
     init() { loadKeys() }
 
+    /// With a session of the caller's (tests).
+    init(session: ApproverSession) { self.session = session }
+
     /// Loads the keys (made in the Secure Enclave the first time).
     func loadKeys() {
         #if DEBUG

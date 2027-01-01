@@ -6,10 +6,16 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        // Around the stack: the screens it opens don't get what a row inside
+        // it was given, and crash without the session.
+        if let session = model.session { stack.approvals(session) } else { stack }
+    }
+
+    private var stack: some View {
         NavigationStack {
             Form {
                 ControlSettings()
-                if let session = model.session { ApprovalSettings().approvals(session) }
+                if model.session != nil { ApprovalSettings() }
                 about
             }
             .navigationTitle("Settings")
