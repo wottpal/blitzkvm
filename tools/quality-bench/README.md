@@ -1,8 +1,10 @@
 # Quality bench
 
+**It sends input and takes over the device's session.** Close the app first, and run it only against a device whose target is not the Mac you work on.
+
 This bench measures what the JetKVM stream does to a known image. A 1920×1080 test pattern runs full screen on the target, and each decoded frame is scored against the exact pattern, both static and while scrolling.
 
-It produced the numbers in [BENCHMARKS.md](../../BENCHMARKS.md#picture-quality) (stock vs. patched encoder, QP floor, bitrate, frame rate, H.264 vs. H.265, the BT.601 color finding, still refresh, chroma reconstruction, luma correction, 2× text upscaling).
+It produced the numbers in [BENCHMARKS.md](../../BENCHMARKS.md#picture-quality) (stock vs. patched encoder, QP floor, bitrate, frame rate, H.264 vs. H.265, the BT.601 color finding, still refresh, chroma reconstruction, luma correction, text upscaling).
 
 ## Files
 
@@ -18,10 +20,13 @@ It produced the numbers in [BENCHMARKS.md](../../BENCHMARKS.md#picture-quality) 
 | `bench.py` | Runs one `setVideoEncoderParams` configuration. It reports quality over time after the screen stops changing (the still refresh), a still screen's bitrate, scrolling right after a refresh, and scrolling. Results are appended to `out/bench/results.jsonl` |
 | `sweep.py` | The round-1 sweep (codec, quality factor, encoder parameters; static and motion), to `out/sweep/results.jsonl` |
 | `replay.sh` / `score_render.py` | Replays a recording through the app's own renderer (pixel for pixel, or Actual Size at Retina 2×) and scores the snapshot against `pattern.png` or `pattern2x.png`. A/B switches go to the app as environment (`BLITZKVM_UPSCALER=fsr`, `BLITZKVM_CHROMA=bicubic`) |
-| `plot.py` | Draws quality vs. bitrate and vs. frame rate into `out/shots/` |
+| `align_psnr.py` | Finds the pattern in a snapshot of any size and scores its luma. A low worst band shows stripes or shear from a display mode that the HDMI bridge can't carry |
+| `plot.py` | Draws `sweep.py`'s results, quality vs. bitrate and vs. frame rate, into `out/shots/` |
 | `make_kvm_main_display.swift` | Run on a Mac target to make the JetKVM display the main display. Takes `revert` to undo |
 
 ## Run
+
+Needs `ffmpeg`, [uv](https://docs.astral.sh/uv/) and a built engine (`make -C macos app`). Results go to `out/`, or to the folder `BENCH_OUT` names.
 
 ```bash
 cd tools/quality-bench
@@ -40,6 +45,5 @@ venv/bin/python plot.py
 ./replay.sh out/bench/max_idle.bin /tmp/r.png 2x && venv/bin/python score_render.py 2x /tmp/r.png   # renderer, offline
 ```
 
-- **Session takeover:** the bench takes over the device's session, so close the app first.
 - **App restarts re-plug HDMI:** restarting the JetKVM app (e.g. `firmware/fw.sh run`) re-plugs HDMI, and the target leaves full screen. Quality-factor and encoder-parameter changes don't.
 - **Ground truth on a Mac target:** set the JetKVM display's color profile to sRGB, so the pattern isn't converted into the EDID's color profile.

@@ -1,133 +1,31 @@
-# openh264-go
+# openh264-go (vendored)
 
-OpenH264の静的ライブラリバインディングを提供するGoパッケージです。
+Go bindings for OpenH264 (an H.264 encoder and decoder) with static libraries, so nothing has to be installed. The emulator and the tests use them (`pkg/emulator`, `pkg/video/openh264`), the app never does.
 
-[pion/mediadevices](https://github.com/pion/mediadevices)のOpenH264実装をベースに、静的ライブラリを同梱した独立パッケージとして切り出しました。
+- **Upstream:** [Azunyan1111/openh264-go](https://github.com/Azunyan1111/openh264-go) v0.2.0, based on [pion/mediadevices](https://github.com/pion/mediadevices). A `replace` in the root [`go.mod`](../../go.mod) points at this copy.
+- **Why a copy:** its linker settings for Windows are patched.
+- **Needs:** cgo and a C++ compiler. Libraries for Linux (amd64, arm64, armv7), macOS (amd64, arm64) and Windows (amd64) are in `lib/`. `-tags dynamic` links the system's OpenH264 through pkg-config instead.
 
-## 特徴
+Test it from the repository root, as `make test` and CI do:
 
-- **静的リンク**: OpenH264の静的ライブラリ(.a)を同梱しているため、システムにOpenH264をインストールする必要がありません。`go build`するだけで、OpenH264が実行バイナリに組み込まれます。
-- **クロスプラットフォーム**: Linux (amd64/arm64/armv7)、macOS (amd64/arm64)、Windows (amd64)をサポート
-- **シンプルなAPI**: エンコーダーとデコーダーを独立した構造体として提供
-- **外部依存なし**: 純粋なGoとCGOのみで動作
-
-## インストール
-
-```bash
-go get github.com/Azunyan1111/openh264-go
+```sh
+cd third_party/openh264-go && go test -count=1 ./...
 ```
 
-## 使用例
-
-### エンコード
+## Use
 
 ```go
-package main
+params := openh264.NewEncoderParams()
+params.Width, params.Height, params.BitRate = 640, 480, 500_000
+encoder, err := openh264.NewEncoder(params) // Close it when done
+data, err := encoder.Encode(img)            // *image.YCbCr, 4:2:0
 
-import (
-    "image"
-    openh264 "github.com/Azunyan1111/openh264-go"
-)
-
-func main() {
-    // エンコーダーの作成
-    params := openh264.NewEncoderParams()
-    params.Width = 640
-    params.Height = 480
-    params.BitRate = 500000
-
-    encoder, err := openh264.NewEncoder(params)
-    if err != nil {
-        panic(err)
-    }
-    defer encoder.Close()
-
-    // YCbCr画像をエンコード
-    img := image.NewYCbCr(
-        image.Rect(0, 0, 640, 480),
-        image.YCbCrSubsampleRatio420,
-    )
-    // ... imgにデータを設定 ...
-
-    h264Data, err := encoder.Encode(img)
-    if err != nil {
-        panic(err)
-    }
-    // h264Dataを使用
-}
+decoder, err := openh264.NewDecoder(reader) // Close it when done
+img, err := decoder.Read()                  // io.EOF at the end of the stream
 ```
 
-### デコード
+`decoder.Decode(data)` takes H.264 data directly and returns nil while no frame is ready; `decoder.Flush()` then returns the frames still held.
 
-```go
-package main
+## Licenses
 
-import (
-    "io"
-    openh264 "github.com/Azunyan1111/openh264-go"
-)
-
-func main() {
-    // io.ReaderからH.264ストリームを読み込む場合
-    var h264Stream io.Reader // = ...
-
-    decoder, err := openh264.NewDecoder(h264Stream)
-    if err != nil {
-        panic(err)
-    }
-    defer decoder.Close()
-
-    for {
-        img, err := decoder.Read()
-        if err == io.EOF {
-            break
-        }
-        if err != nil {
-            panic(err)
-        }
-        // imgを使用 (*image.YCbCr)
-    }
-}
-```
-
-### 生データを直接デコード
-
-```go
-// Decodeメソッドで生のH.264データを直接デコード
-img, err := decoder.Decode(h264Data)
-if err != nil {
-    panic(err)
-}
-if img != nil {
-    // フレームが利用可能
-}
-
-// ストリーム終了時にバッファに残ったフレームを取得
-for {
-    img, err := decoder.Flush()
-    if err != nil || img == nil {
-        break
-    }
-    // 残りのフレームを処理
-}
-```
-
-## 動的リンク
-
-システムにインストールされたOpenH264を使用する場合は、`dynamic`ビルドタグを指定します：
-
-```bash
-go build -tags dynamic
-```
-
-この場合、pkg-configでOpenH264が見つかる必要があります。
-
-## ライセンス
-
-- Goバインディングコード: MIT License (based on [pion/mediadevices](https://github.com/pion/mediadevices))
-- OpenH264静的ライブラリ (`lib/`): BSD-2-Clause (Cisco Systems) - [lib/LICENSE](lib/LICENSE)
-
-## 謝辞
-
-- [pion/mediadevices](https://github.com/pion/mediadevices) - 本パッケージのベースとなった実装
-- [Cisco OpenH264](https://github.com/cisco/openh264) - H.264コーデックライブラリ
+The bindings are MIT ([`LICENSE`](LICENSE)), the OpenH264 libraries BSD-2-Clause from Cisco ([`lib/LICENSE`](lib/LICENSE)).

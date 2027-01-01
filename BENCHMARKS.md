@@ -13,7 +13,7 @@ What BlitzKVM and its firmware measure on real hardware: input latency, picture 
 | Client | Mac with an M4 Max, 60 Hz displays; a 40" 5K2K display (3008×1269 points) for round 3 |
 | Network | Wired LAN (~1 ms RTT); slow links through the engine's link model (`BLITZKVM_IMPAIR`) |
 
-"Before" means stock firmware 0.5.9 with the first version of the native client, unless a row says otherwise. Medians of 30–40 samples.
+"Before" means stock firmware 0.5.9 with the first version of the native client, unless a row says otherwise. Medians of 30–40 samples. Numbers such as D05 name changes in the BlitzKVM firmware, listed in its [`FORK.md`](https://github.com/wottpal/kvm/blob/dev/FORK.md).
 
 ## At a glance
 
@@ -254,7 +254,7 @@ The same changes through the link model (`TestSlowLinkBenchmark`, scrolling cont
 
 ### A direct path past Tailscale on the JetKVM
 
-Measured 2026-10-18 as above (the Mac away from home, the JetKVM at home running Tailscale, 1456×920 at 90 Hz), with the BlitzKVM firmware fork.9: the app asks public STUN servers for both ends' internet addresses and ICE connected through both routers at once (30–35 ms round trip; the link then measured 10–14 Mbit/s). The tunnel runs are the same build with Settings › Connection off (`-directPath NO`), interleaved, 30 samples each.
+Measured 2026-10-18 as above (the Mac away from home, the JetKVM at home running Tailscale, 1456×920 at 90 Hz), with the BlitzKVM firmware fork.9: the app asks public STUN servers for both ends' internet addresses and ICE connected through both routers at once (30–35 ms round trip; the link then measured 10–14 Mbit/s). The tunnel runs are the same build with Settings › General › Connect directly over the internet off (`-directPath NO`), interleaved, 30 samples each.
 
 | | Direct (via internet) | Tunnel (via Tailscale) |
 |---|---|---|
