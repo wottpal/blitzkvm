@@ -65,7 +65,21 @@ public struct OpenRequest: Identifiable, Hashable, Sendable {
     public var state = "pending"
     public var by: String?
     public var note: String?
+    /// This device ended it by its own clock, without the broker's word:
+    /// what the broker says later replaces it.
+    public internal(set) var presumed = false
+    /// What this device answered ("approve", "deny"), sent but maybe not
+    /// confirmed: the broker's `state` says what counted.
+    public internal(set) var answered: String?
     public var ask: Ask { verified.ask }
+    /// The broker has more to say about it, worth fetching for: nobody
+    /// answered yet, the JetKVM still answers the prompt, or its end is this
+    /// device's guess. Not for ever: the relay keeps a status for 2 minutes,
+    /// and the last one comes a minute after the ask's expiry at most.
+    public func awaitsBroker(at now: Date = Date()) -> Bool {
+        (state == "pending" || presumed || (state == "approved" && Kind.isTyping(ask.kind)))
+            && Int64(now.timeIntervalSince1970) < ask.expires + 180
+    }
 
     public init(brokerID: String, verified: VerifiedRequest, received: Date, state: String = "pending",
                 by: String? = nil, note: String? = nil) {
@@ -256,25 +270,49 @@ public final class ApprovalCenter: ObservableObject {
     }
 
     func status(id: String, state: String, by: String?, note: String?, brokerID: String? = nil) {
+        guard state != "pending" else { return } // no news, and it mustn't reopen an ended one
         guard let i = requests.firstIndex(where: { $0.id == id && (brokerID == nil || $0.brokerID == brokerID) }) else {
-            // The broker corrects an end it reported too early: the remote
-            // computer didn't take the decision after all.
-            if state == "failed", let h = history.firstIndex(where: { $0.id == id && (brokerID == nil || $0.brokerID == brokerID) }),
-               history[h].state == "done" {
-                history[h].state = state
-                history[h].note = note
-                onStatus?(history[h])
-            }
+            correct(id: id, state: state, by: by, note: note, brokerID: brokerID)
             return
         }
         requests[i].state = state
         requests[i].by = by ?? requests[i].by
         requests[i].note = note
         if state == "approved", Kind.isTyping(requests[i].ask.kind) { return } // the screen steps follow
-        let r = requests.remove(at: i)
+        end(i, presumed: false)
+    }
+
+    private func end(_ i: Int, presumed: Bool) {
+        var r = requests.remove(at: i)
+        r.presumed = presumed
         history.insert(r, at: 0)
         if history.count > 30 { history.removeLast() }
         onStatus?(r)
+    }
+
+    /// The broker's word on a request that ended here: it replaces an end
+    /// this device presumed, and corrects an approval that ended it too
+    /// early: sudo ends with "approved" (or "done"), and "failed" follows
+    /// when the remote computer didn't take the decision after all.
+    private func correct(id: String, state: String, by: String?, note: String?, brokerID: String?) {
+        guard let h = history.firstIndex(where: { $0.id == id && (brokerID == nil || $0.brokerID == brokerID) }),
+              !(state == "approved" && history[h].state == "approved"), // a repeated box doesn't open it again
+              history[h].presumed || (state == "failed" && ["approved", "done"].contains(history[h].state)) else { return }
+        var r = history[h]
+        let news = r.state != state
+        r.state = state
+        r.by = by ?? r.by
+        r.note = note
+        r.presumed = false
+        if state == "approved", Kind.isTyping(r.ask.kind) {
+            // The screen steps follow: it is open again, until its outcome
+            // or the time for one (expire).
+            history.remove(at: h)
+            requests.append(r)
+            return
+        }
+        history[h] = r
+        if news { onStatus?(r) }
     }
 
     /// An enrollment is offered only when its MAC checks out under a token
@@ -292,10 +330,32 @@ public final class ApprovalCenter: ObservableObject {
         enrollments.append(Enrollment(brokerID: brokerID, approver: e.approver))
     }
 
-    /// Drops requests whose time ran out.
+    /// How long after its ask's expiry an approved request may still hear
+    /// how it ended: the broker gives the screen steps a minute from the
+    /// approval, and an iPhone fetches every few seconds.
+    static let outcomeWait: Int64 = 90
+
+    static let noOutcome = "The JetKVM didn't say how it ended."
+
+    /// Ends requests whose time ran out, until the broker says otherwise.
+    /// One that was answered (here, or as the broker said) didn't expire: it
+    /// waits for its outcome. Without one it stays approved if the broker
+    /// said so; an answer the broker never confirmed ends as "unconfirmed"
+    /// (only here, never on the wire): it may not have arrived at all.
     public func expire() {
         let t = now()
-        for r in requests where r.ask.expires <= t { status(id: r.id, state: "expired", by: nil, note: nil) }
+        for r in requests where r.ask.expires + (r.state == "approved" || r.answered != nil ? Self.outcomeWait : 0) <= t {
+            guard let i = requests.firstIndex(where: { $0.id == r.id }) else { continue }
+            if r.state == "approved" {
+                requests[i].note = Self.noOutcome
+            } else if let answer = r.answered {
+                requests[i].state = "unconfirmed"
+                requests[i].note = "\(answer == DecisionValue.approve ? "Approved" : "Denied") here, but the JetKVM didn't confirm it."
+            } else {
+                requests[i].state = "expired"
+            }
+            end(i, presumed: true)
+        }
     }
 
     // MARK: Outgoing
@@ -313,12 +373,21 @@ public final class ApprovalCenter: ObservableObject {
         let env = try r.verified.decide(DecisionValue.approve, grant: grant, secret: secret, approver: keys.id,
                                         signer: presence, now: now())
         send(["op": "decision", "decision": json(env)], to: r.brokerID)
+        setAnswer(DecisionValue.approve, r.id)
     }
 
     /// Denies with the transport key (no biometrics needed to say no).
     public func deny(_ r: OpenRequest) throws {
         let env = try r.verified.decide(DecisionValue.deny, approver: keys.id, signer: keys.transport, now: now())
         send(["op": "decision", "decision": json(env)], to: r.brokerID)
+        setAnswer(DecisionValue.deny, r.id)
+    }
+
+    /// The answer didn't get out (the app saw its transport fail).
+    public func answerNotSent(_ r: OpenRequest) { setAnswer(nil, r.id) }
+
+    private func setAnswer(_ answer: String?, _ id: String) {
+        if let i = requests.firstIndex(where: { $0.id == id }) { requests[i].answered = answer }
     }
 
     /// Asks for the roster and the open requests, and passes on this

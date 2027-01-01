@@ -288,7 +288,7 @@ final class ApprovalService: ObservableObject, CenterTransport {
                 AppLog.log("approvals: \(left.count == 1 ? "request \(left[0].id)" : "\(left.count) requests") no longer in view: panel")
                 hinted.subtract(left.map(\.id))
                 hintHidden.subtract(left.map(\.id))
-                for r in left where r.state == "pending" { notifications.post(r, summary: summary(r)) }
+                for r in left where r.state == "pending" && r.answered == nil { notifications.post(r, summary: summary(r)) }
                 panel.show()
             }
             hint.update()

@@ -19,6 +19,7 @@ struct ApprovalPanelContent {
         let approvedBy: String?
         /// The remote screen when the request came in, once it has arrived.
         let screen: Screen?
+        var waitsForAnswer: Bool { state == "pending" && answered == nil }
     }
 
     struct Screen {
@@ -42,6 +43,13 @@ struct ApprovalPanelContent {
     /// prompt throws an error `ApprovalService.isCancellation` knows.
     var approve: (_ id: String, _ grant: Bool, _ typed: String?, _ remember: Bool) async throws -> Void
     var deny: (_ id: String) throws -> Void
+
+    /// The `n` open requests that have room, in their order: answered ones
+    /// that wait for the JetKVM never keep out one that waits for an answer.
+    static func shown(_ open: [Request], _ n: Int) -> [Request] {
+        let keep = Set((open.filter(\.waitsForAnswer) + open.filter { !$0.waitsForAnswer }).prefix(n).map(\.id))
+        return open.filter { keep.contains($0.id) }
+    }
 }
 
 extension ApprovalPanelContent {
@@ -93,6 +101,6 @@ extension ApprovalPanelContent {
     /// The key for `ClickSettle`: the shown requests, and whether each has
     /// its picture of the screen (it moves the cards below it).
     func settleKey(shown: Int) -> [String] {
-        open.prefix(shown).map { $0.id + ($0.screen == nil ? "" : "+") + $0.state + ($0.answered ?? "") }
+        Self.shown(open, shown).map { $0.id + ($0.screen == nil ? "" : "+") + $0.state + ($0.answered ?? "") }
     }
 }

@@ -66,7 +66,7 @@ final class ApproverSession {
         center.transport = transport
         center.onStatus = { r in Notifications.removeDelivered(requestID: r.id) }
         badge = center.$requests
-            .map { $0.filter { $0.state == "pending" }.count }
+            .map { $0.filter(\.needsAnswer).count }
             .removeDuplicates()
             .sink { Notifications.setBadge($0) }
     }
@@ -166,9 +166,10 @@ final class ApproverSession {
     }
 
     /// Expires requests every second and fetches the outbox every
-    /// `interval` while the app is active, until cancelled (a view's task).
-    func poll(every interval: TimeInterval) async {
-        while !Task.isCancelled {
+    /// `interval` while the app is active, until cancelled (a view's task)
+    /// or `wanted` says no.
+    func poll(every interval: TimeInterval, while wanted: () -> Bool = { true }) async {
+        while !Task.isCancelled, wanted() {
             center.expire()
             if UIApplication.shared.applicationState == .active, Date().timeIntervalSince(lastRefresh) >= interval {
                 await refresh()
@@ -242,6 +243,15 @@ final class ApproverSession {
         }
     }
 
+    /// The unlock request a computer raised for this iPhone since `asked`,
+    /// open or ended; the newest.
+    func unlockRequest(brokerID: String, target: String, since asked: Date) -> OpenRequest? {
+        (center.requests + center.history).filter {
+            $0.brokerID == brokerID && $0.ask.kind == Kind.unlock && $0.ask.target == target
+                && $0.ask.requestedBy == keys.id && $0.received >= asked
+        }.max { $0.received < $1.received }
+    }
+
     /// Denies with the transport key: no Face ID needed to say no.
     func deny(_ r: OpenRequest) async throws {
         try await deliver(r, as: .denied) { try self.center.deny(r) }
@@ -258,6 +268,7 @@ final class ApproverSession {
         }
         guard await transport.result(of: transport.lastSend) else {
             sent[r.id] = nil
+            center.answerNotSent(r)
             throw UserError("The decision didn't reach the relay. Check the connection and try again.")
         }
         sent[r.id] = decision

@@ -225,6 +225,10 @@ final class Sim: ScreenIO {
     /// comes to the front without its prompt taking the keyboard, the main
     /// window's password field takes it back.
     var mainWindowField = false
+    /// 1Password has no main window open: coming to the front it opens one,
+    /// whose lock screen takes the keyboard this long after (measured: 0.1 s
+    /// after the app came to the front, so around the title's click).
+    var mainWindowOpensAfter: TimeInterval?
     /// The 1Password prompt whose password field has the keyboard. Its panel
     /// doesn't bring 1Password to the front, and macOS names the app in
     /// front as secure input's holder (measured on macOS 27.3).
@@ -247,6 +251,13 @@ final class Sim: ScreenIO {
         }
         if promptField != nil { focusPromptField(promptKeepsKeyboard && !mainWindowField ? promptField : nil) }
         if mainWindowField, console.secureInputPID == nil { console.secureInputPID = app.pid }
+        if let delay = mainWindowOpensAfter {
+            mainWindowOpensAfter = nil // it stays open
+            after(delay) {
+                self.promptField = nil
+                self.console.secureInputPID = app.pid
+            }
+        }
     }
 
     func activate(_ app: AppRef) {

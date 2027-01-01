@@ -924,9 +924,9 @@ final class ScreenMatrixTests: XCTestCase {
             if let back { sim.clickHandlers.append { _ in sim.after(0.1 + back) { sim.console.secureInputPID = 7000 } } } else { p.titleReleases = false }
             sim.secret = p.password
             let run = drive(sim, plan(p, in: sim, secret: true))
-            assertFailed(run, "1Password kept the keyboard in another field; nothing was typed", in: sim, within: 3, "back \(back ?? -1)")
+            assertFailed(run, "1Password kept the keyboard in another field; nothing was typed", in: sim, within: 5, "back \(back ?? -1)")
             XCTAssertFalse(run.report.again)
-            XCTAssertEqual(sim.clicks.count, 1)
+            XCTAssertEqual(sim.clicks.count, 2, "the title, and once more")
             XCTAssertTrue(sim.keys.isEmpty)
         }
     }

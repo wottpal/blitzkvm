@@ -62,10 +62,11 @@ struct BrokerDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var confirmRemove = false
     @State private var error: String?
-    /// The computer an unlock request is on its way to, and how the last
-    /// one went.
+    /// The computer an unlock request is on its way to, the last one that
+    /// was asked (its request says how it goes), and why asking failed.
     @State private var unlocking: String?
-    @State private var unlockNote: String?
+    @State private var asked: (target: Target, since: Date, sent: Date)?
+    @State private var unlockError: String?
 
     var body: some View {
         if let broker = center.broker(brokerID) {
@@ -79,6 +80,7 @@ struct BrokerDetailView: View {
         let roster = broker.decodedRoster
         let admitted = session.isAdmitted(broker.id)
         let enrollments = center.enrollments.filter { $0.brokerID == broker.id }
+        let unlockRequest = asked.flatMap { session.unlockRequest(brokerID: broker.id, target: $0.target.id, since: $0.since) }
         return List {
             Section("Connection") {
                 if let host = Format.host(broker.relay), RelayTransport.relay(for: broker) != nil {
@@ -116,7 +118,7 @@ struct BrokerDetailView: View {
                 } header: {
                     Text("Computers")
                 } footer: {
-                    Text(unlockNote ?? "Requests come from these computers. Unlock asks a locked one for its password; you approve it here.")
+                    Text(unlockNote(unlockRequest) ?? "Requests come from these computers. Unlock asks a locked one for its password; you approve it here.")
                 }
 
                 Section("Approvers") {
@@ -167,6 +169,15 @@ struct BrokerDetailView: View {
         .navigationTitle(broker.name)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await session.refresh(sync: true) }
+        // From the tap until the JetKVM said how it ended; a computer that
+        // raises no request within 30 s isn't locked.
+        .task(id: [asked.map { "\($0.sent)" }, unlockRequest?.id]) {
+            await session.poll(every: 3) {
+                guard let asked else { return false }
+                return session.unlockRequest(brokerID: brokerID, target: asked.target.id, since: asked.since)?.awaitsBroker()
+                    ?? (Date().timeIntervalSince(asked.sent) < 30)
+            }
+        }
         .confirmationDialog("Remove \(broker.name)?", isPresented: $confirmRemove, titleVisibility: .visible) {
             Button("Remove", role: .destructive) {
                 dismiss()
@@ -208,16 +219,26 @@ struct BrokerDetailView: View {
         }
     }
 
+    private func unlockNote(_ request: OpenRequest?) -> String? {
+        if let unlockError { return unlockError }
+        guard let asked else { return nil }
+        return UnlockNote.text(request, sent: request.flatMap { session.sent[$0.id] }, target: asked.target.name)
+    }
+
     private func unlock(_ t: Target) {
         unlocking = t.id
-        unlockNote = nil
+        asked = nil
+        unlockError = nil
+        // While one is open the computer raises no other: follow that one.
+        let last = session.unlockRequest(brokerID: brokerID, target: t.id, since: .distantPast)
+        let since = last.flatMap { r in center.requests.contains { $0.id == r.id } ? r.received : nil } ?? Date()
         Task {
             defer { unlocking = nil }
             do {
                 try await session.unlock(brokerID: brokerID, target: t.id)
-                unlockNote = "Asked \(t.name) to unlock. If its screen is locked, a request comes up to approve."
+                asked = (t, since, Date())
             } catch {
-                unlockNote = ErrorText.describe(error)
+                unlockError = ErrorText.describe(error)
             }
         }
     }

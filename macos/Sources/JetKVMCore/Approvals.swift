@@ -99,6 +99,7 @@ public struct ApprovalOutcome: Equatable {
         case "failed": word = "Failed"
         case "expired": word = "Expired"
         case "cancelled": word = "Cancelled on the remote computer"
+        case "unconfirmed": word = "Not confirmed"
         default: word = state.capitalized
         }
         failed = state == "failed"

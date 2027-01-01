@@ -37,7 +37,7 @@ struct RootView: View {
         }
     }
 
-    private func pending(_ session: ApproverSession) -> Int { session.center.requests.filter(\.isPending).count }
+    private func pending(_ session: ApproverSession) -> Int { session.center.requests.filter(\.needsAnswer).count }
 }
 
 extension View {

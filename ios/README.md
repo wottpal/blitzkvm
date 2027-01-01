@@ -269,7 +269,7 @@ One Face ID per approval: the app evaluates an `LAContext`, then uses it for the
 
 Passwords are stored per computer and kind (Mac, 1Password) in `SecretVault`, after a Face ID, in Settings or when a request first asks for one. "Approve for 10 minutes" appears only when the request allows it.
 
-The app asks the relay on launch, on returning to the foreground and on a notification tap, and while it is open: every 3 seconds with a request open, every 4 over a session, every 10 in the request list.
+The app asks the relay on launch, on returning to the foreground and on a notification tap, and while it is open: every 3 seconds with a request open, until the JetKVM says how it ended (an approved unlock is still being typed, and its "done" comes without a push), every 4 over a session, every 10 in the request list.
 
 ## Layout
 

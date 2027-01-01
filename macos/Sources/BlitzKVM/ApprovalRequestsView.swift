@@ -19,7 +19,7 @@ struct ApprovalRequestsView: View {
     private static let shown = 3
 
     var body: some View {
-        let open = Array(content.open.prefix(Self.shown))
+        let open = ApprovalPanelContent.shown(content.open, Self.shown)
         let ended = Array(content.ended.prefix(Self.shown))
         let question = Self.question(open, chosen: chosen)
         VStack(spacing: 0) {
@@ -63,10 +63,6 @@ private enum C {
     static let inner = width - 2 * inset
     /// Lines of a command that show before "Show All".
     static let lines = 8
-}
-
-private extension ApprovalPanelContent.Request {
-    var waitsForAnswer: Bool { state == "pending" && answered == nil }
 }
 
 // MARK: One request

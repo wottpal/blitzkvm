@@ -286,13 +286,17 @@ public final class ScreenDriver {
         var clicked = false
         /// One click on the prompt where it is now. The spot is a place in
         /// the window, from its top left.
-        func click(_ name: String, _ spot: (ApprovalKit.Rect) -> (x: Double, y: Double)) throws {
+        /// `untyped`: not between someone's keys, by the evidence of this click.
+        func click(_ name: String, untyped: Bool = false, _ spot: (ApprovalKit.Rect) -> (x: Double, y: Double)) throws {
             let ev = lookFresh()
             guard sameUser(ev) else { throw Failure("another user has the console; nothing was clicked", again: false) }
             guard !ev.console.locked else { throw Failure("the screen locked") }
             guard ev.fresh, let facts = ev.facts else { throw Failure("the agent didn't answer in time; nothing was clicked") }
             guard let now = prompt(ev) else {
                 throw Failure(gone(ev) ? "the 1Password prompt went away" : "the 1Password prompt changed; nothing was clicked")
+            }
+            guard !untyped || facts.typedLately == false else {
+                throw Failure("someone is typing on the computer; nothing was typed")
             }
             let at = spot(now.rect)
             guard let display = facts.display, let point = OnePassword.point(window: now.rect, display: display, at: at) else {
@@ -401,8 +405,21 @@ public final class ScreenDriver {
             try stillThere()
             guard ev.fresh, inFront(ev) else { throw Failure("1Password didn't come to the front; nothing was typed") }
         }
-        try click("the title", OnePassword.titleSpot)
-        guard try steady({ inFront($0) && $0.console.secureInputPID == nil }) else {
+        func released(untyped: Bool = false) throws -> Bool {
+            try click("the title", untyped: untyped, OnePassword.titleSpot)
+            return try steady { inFront($0) && $0.console.secureInputPID == nil }
+        }
+        var free = try released()
+        if !free, ev.fresh, holdsKeyboard(ev), inFront(ev) {
+            // 1Password without a main window opens one as it comes to the
+            // front, and its lock screen's field may take the keyboard just
+            // after the click (measured). Once more, now that it is open; a
+            // field that keeps it then is another one. But someone may have
+            // begun to type into it meanwhile: not between their keys.
+            io.log("1Password took the keyboard again (its main window opened?): the title once more")
+            free = try released(untyped: true)
+        }
+        guard free else {
             guard ev.fresh else { throw Failure("the agent didn't answer in time; nothing was typed") }
             throw holdsKeyboard(ev) ? Failure("1Password kept the keyboard in another field; nothing was typed", again: false)
                 : Failure("another app kept the keyboard; nothing was typed")
