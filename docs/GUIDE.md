@@ -205,7 +205,8 @@ Before you approve, check what asks, on which computer and through which program
 - **Allow for 10 min** (sudo and `confirm`) lets the same user and program ask again from the same terminal without asking you. After any approved sudo, sudo itself stays approved for 5 minutes, as after a typed password.
 - **While you look at the remote computer in full screen,** no panel covers it. A hint at the top of the picture has Details and, for prompts on that screen, Approve. The request moves to the panel when you look away.
 - **On the iPhone** a request comes again every 20 s, every 10 s for 1Password, until someone answers; then a quiet note replaces it. Turn off Settings › Repeat Until Answered to make the repeats silent. You can deny from the notification; approving opens the app.
-- **Unlock a computer:** click Unlock… in Settings › Approvals, or Unlock on the JetKVM's page on the iPhone (Settings › Paired JetKVMs). If the computer is locked, a request comes up that names the device that asked.
+- **Unlock a computer:** click Unlock… in Settings › Approvals, or Unlock on the JetKVM's page on the iPhone (Settings › Paired JetKVMs). If the computer is locked, a request comes up that names the device that asked. On the iPhone, the line under the computers then follows it until the computer is unlocked or the JetKVM says why not.
+- **After you answer,** a request stays open until the JetKVM says how it ended: approving a prompt on the screen only starts the typing or the click. "Answer not confirmed" means that your answer was sent, but the JetKVM never reported back; check the remote computer.
 
 ### What an approval does
 
