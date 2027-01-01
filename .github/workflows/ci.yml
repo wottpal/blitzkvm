@@ -64,6 +64,9 @@ jobs:
       - name: Remote side (Swift, PAM shim)
         run: swift test --package-path remote/blitzkvm-remote && make -C remote/pam test
 
+      - name: Firmware test-run helper (fake ssh)
+        run: sh firmware/test-fw.sh
+
       - name: Vulnerabilities
         run: make vulncheck
 

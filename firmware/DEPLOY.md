@@ -77,10 +77,10 @@ configured VENC RC: qp 18-42 (I 8-40), aq off
 - **Encoder settings:** `firmware/fw.sh run JETKVM_VENC_MIN_QP=20` restarts the run with other defaults. FORK.md lists them under [D06](https://github.com/wottpal/kvm/blob/dev/FORK.md#d06--runtime-encoder-control). They exist only in a test run: an installed build starts without them.
 - **More log:** `JETKVM_LOG_INFO=native` adds the size of every keyframe (`VENC IDR frame`) and still refresh, and `JETKVM_TIMING=1` the time each frame takes. The whole log is `/tmp/jetkvm_app_debug.log`, in memory, so a restart clears it.
 
-End the test run. Stop the build before the restart: the shutdown script waits for the app to end, and a restart hangs while the test build runs. `fw.sh stock` only restarts, so don't use it alone.
+End the test run and restart the JetKVM with its installed firmware. The helper stops the test build first so shutdown can finish.
 
 ```sh
-jk 'killall jetkvm_app_debug; reboot'
+firmware/fw.sh stock
 jk 'rm -f /userdata/jetkvm/bin/jetkvm_app_debug'    # once it is back
 ```
 

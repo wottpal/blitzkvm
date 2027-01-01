@@ -61,9 +61,10 @@ maclayouts:
 	swift scripts/genmaclayouts.swift | gofmt > pkg/input/maclayouts_gen.go.tmp
 	mv pkg/input/maclayouts_gen.go.tmp pkg/input/maclayouts_gen.go
 
-# The same steps as .github/workflows/fork-check.yml.
+# The same steps as .github/workflows/ci.yml.
 check: vet generate-check test-race test-timing vulncheck
 	cd third_party/openh264-go && $(GO) test -count=1 ./...
+	sh firmware/test-fw.sh
 	swift test --package-path apple/RemoteControlKit
 	$(MAKE) -C macos test
 

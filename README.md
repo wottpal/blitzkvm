@@ -138,7 +138,7 @@ Run them from the repository root. The Mac app's own targets, self-tests include
 | `make vet` / `make vulncheck` | `go vet` and govulncheck, for the root and `approval/` |
 | `make generate` | Regenerates the enumer files (`*_enums.go`) |
 | `make generate-check` | Regenerates, then fails if `git diff` is not empty, so it also fails on any uncommitted change |
-| `make check` | Before a push: vet, generate-check, race tests, timing tests, govulncheck, OpenH264 tests, and the Swift tests of RemoteControlKit and the Mac app |
+| `make check` | Before a push: vet, generate-check, race tests, timing tests, govulncheck, OpenH264 tests, the test of `firmware/fw.sh`, and the Swift tests of RemoteControlKit and the Mac app |
 | `make layouts UPSTREAM=../kvm` | Regenerates `pkg/input/layouts_gen.go` from a `jetkvm/kvm` checkout up to 0.5.11 (0.5.12 moved its layouts to another format, which the generator refuses) |
 | `make maclayouts` | Regenerates `pkg/input/maclayouts_gen.go` (how a Mac types each layout) from the layouts of the macOS it runs on |
 | `make typing` | Regenerates the iPhone app's typing tables, from `pkg/input`'s layouts for PCs and the ones macOS ships for Macs |
