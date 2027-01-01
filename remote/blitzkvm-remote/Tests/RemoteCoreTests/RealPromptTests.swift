@@ -130,6 +130,25 @@ final class RealPromptTests: XCTestCase {
         XCTAssertEqual(p.hits, [.title])
     }
 
+    /// They begin while the second click still waits for the agent: what it
+    /// clicks on must be as fresh.
+    func testSomeoneWhoBeginsToTypeBeforeTheSecondClickIsLeftAlone() {
+        let (sim, p) = show(Self.locked[0])
+        sim.mainWindowOpensAfter = 0.4
+        var stalled = false
+        sim.agent.stalls = { [unowned sim] _ in
+            guard !stalled, sim.logs.last?.contains("the title once more") == true else { return false }
+            stalled = true
+            sim.userTypes(from: sim.t, to: sim.t + 3)
+            return true
+        }
+        let report = drive(sim, p, secret: true)
+        XCTAssertTrue(stalled)
+        XCTAssertEqual(report.note, "someone is typing on the computer; nothing was typed")
+        XCTAssertTrue(report.again && sim.keys.isEmpty)
+        XCTAssertEqual(p.hits, [.title])
+    }
+
     /// The app in front is named as secure input's holder, and 1Password
     /// can't be brought there: no word on where the keys would go.
     func testNothingIsTypedOnTheFrontAppsSecureInput() {
