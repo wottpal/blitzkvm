@@ -4,8 +4,8 @@ import Sparkle
 
 /// Updates from BlitzKVM's GitHub releases, through Sparkle: the appcast
 /// (`SUFeedURL`) and every archive are signed with the EdDSA key whose public
-/// half is Info.plist's `SUPublicEDKey`, and Sparkle checks that the new app
-/// carries the same Developer ID signature before it installs it. Settings
+/// half is Info.plist's `SUPublicEDKey`. Sparkle checks that the new app's
+/// code signature is valid. The signing identity can change. Settings
 /// and BlitzKVM › Check for Updates… drive it; Sparkle keeps the settings in
 /// the app's user defaults.
 @MainActor

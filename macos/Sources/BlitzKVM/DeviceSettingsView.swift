@@ -268,7 +268,8 @@ struct DeviceSettingsView: View {
                                  action: .init(title: "Reinstall…", perform: install.perform))
         case .builtinStopped?:
             content = RowContent(detail: "Built into the firmware, not connected",
-                                 note: "Turn it on in the JetKVM's web interface, under Settings › Tailscale.")
+                                 note: "Open Settings › Remote access › Tailscale in the JetKVM's web interface. "
+                                     + "On JetKVM's own 0.5.12 firmware, use Settings › Access › Tailscale.")
         case .running(let name)?:
             content = RowContent(detail: name,
                                  note: "Turn off its key expiry in the [admin console](https://login.tailscale.com/admin/machines).",
@@ -395,7 +396,7 @@ struct DeviceSettingsView: View {
                 return build.kind == .stock
                     ? "JetKVM's own firmware, as released. " + restart
                         + " Sharper text, near-lossless still screens and the largest Match Window sizes need the BlitzKVM firmware."
-                    : restart + " JetKVM's automatic updates replace this build with their next release."
+                    : restart + " This build doesn't update itself. Install new versions here in Device Settings."
             case .restart:
                 return "It takes about a minute and reconnects by itself. The computer keeps running, but may briefly lose its display."
             case .browserAccessOff:
