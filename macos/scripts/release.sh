@@ -8,36 +8,43 @@
 # CFBundleShortVersionString; the tag is v<version>.
 # Run through `make release NOTES=<notes.md>`, which notarizes HEAD first.
 #
-#   scripts/release.sh <release notes.md>
+#   scripts/release.sh [--check] <release notes.md>
 set -eu
-notes=$1
-macos=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+check=false
+if [ "${1-}" = --check ]; then check=true; shift; fi
+notes=${1-}
+macos=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 root=$(dirname "$macos")
 repo=wottpal/blitzkvm
 bin="$macos/.build/artifacts/sparkle/Sparkle/bin"
 app="$macos/build/BlitzKVM.app"
-zip="$macos/build/BlitzKVM.zip"
 fail() { echo "release: $*" >&2; exit 2; }
 
 [ -f "$notes" ] || fail "no release notes at '$notes' (NOTES=…)"
+make -s -C "$macos" check-release-bundle
 version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
 build=$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")
 tag="v$version"
 
-# Only a notarized build of the pushed main, signed for this app's key.
-git -C "$root" diff --quiet HEAD || fail "the tree has uncommitted changes"
+# Run the same checks before notarization and before publication.
+changes=$(git -C "$root" status --porcelain)
+[ -z "$changes" ] || fail "the tree has uncommitted changes"
 git -C "$root" fetch -q origin main
 [ "$(git -C "$root" rev-parse HEAD)" = "$(git -C "$root" rev-parse origin/main)" ] || fail "HEAD is not origin/main"
 [ "$build" = "$(git -C "$root" rev-list --count HEAD)" ] || fail "the app is build $build, not of HEAD (make notarize)"
-xcrun stapler validate "$app" > /dev/null || fail "$app is not notarized (make notarize)"
+tags=$(git -C "$root" ls-remote --tags origin "refs/tags/$tag")
+if [ -n "$tags" ] || git -C "$root" show-ref --verify --quiet "refs/tags/$tag"; then fail "$tag already exists"; fi
+if gh release view "$tag" -R "$repo" > /dev/null 2>&1; then fail "$tag already exists"; fi
 key=$("$bin/generate_keys" --account blitzkvm -p 2> /dev/null) || fail "no update signing key in the keychain (account blitzkvm)"
 [ "$key" = "$(plutil -extract SUPublicEDKey raw "$app/Contents/Info.plist")" ] || fail "the keychain's update key doesn't match SUPublicEDKey"
-if gh release view "$tag" -R "$repo" > /dev/null 2>&1; then fail "$tag already exists"; fi
+if "$check"; then exit 0; fi
+xcrun stapler validate "$app" > /dev/null || fail "$app is not notarized (make notarize)"
 
 out="$macos/build/release/$tag"
 rm -rf "$out"
 mkdir -p "$out"
-cp "$zip" "$out/BlitzKVM.zip"
+# Standalone runs must publish the app we just checked, even if the zip is stale.
+ditto -c -k --keepParent "$app" "$out/BlitzKVM.zip"
 cp "$notes" "$out/BlitzKVM.md" # generate_appcast embeds it as the update's notes
 # The last releases' archives (cached in build/archives), for generate_appcast
 # to make deltas from; the appcast lists only the new release.
@@ -46,11 +53,11 @@ mkdir -p "$archives"
 for old in $(gh release list -R "$repo" --exclude-drafts --exclude-pre-releases --limit 5 --json tagName -q '.[].tagName'); do
 	file="$archives/BlitzKVM-${old#v}.zip"
 	if [ ! -f "$file" ]; then
-		gh release download "$old" -R "$repo" -p BlitzKVM.zip -O "$file.part" && mv "$file.part" "$file" || {
+		if ! gh release download "$old" -R "$repo" -p BlitzKVM.zip -O "$file.part" || ! mv "$file.part" "$file"; then
 			rm -f "$file.part"
 			echo "release: $old has no archive, so no delta from it" >&2
 			continue
-		}
+		fi
 	fi
 	ln -f "$file" "$out/"
 done

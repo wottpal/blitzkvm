@@ -48,7 +48,8 @@ Run them from the repository root.
 | `make -C macos run DEVICE=<address>` | Builds the app and connects it to a device |
 | `make -C macos install` | Builds the app and copies it to `/Applications` |
 | `make -C macos notarize` | Notarizes the app and leaves `macos/build/BlitzKVM.zip` ([below](#signing-and-distribution)). Ask the owner first |
-| `make -C macos release NOTES=/tmp/notes.md` | Notarizes and publishes `HEAD`. Ask the owner, and follow the [runbook](../docs/RELEASING.md#release-a-version) |
+| `make -C macos check-release-bundle` | Checks the built app's firmware hashes, remote files and signing team. To test the checks on copies of a signed build, run `bash scripts/test-release-bundle.sh` from `macos/` |
+| `make -C macos release NOTES=/tmp/notes.md` | Checks the bundle, notes (absolute path), Git state and update key before notarization and again before publication. Ask the owner and follow the [runbook](../docs/RELEASING.md#release-a-version) |
 | `make -C macos clean` | Deletes `macos/build` and `macos/.build` |
 
 **Self-tests** run the built app against the emulator. Each opens a window, prints a JSON report and ends with `… passed: …`. Any other ending is a failure. They share ports and files in `macos/build`, so run one at a time.

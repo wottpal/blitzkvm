@@ -193,30 +193,17 @@ For a new JetKVM version, test the app with it first, then update the supported 
 
 1. **Prepare.** Raise `CFBundleShortVersionString` in `macos/Support/Info.plist.in`, with the firmware pin if it changes. The build number follows from the commit count. Update the docs that describe the change.
 2. **Test.** Run `make check` and the [self-tests for what changed](../macos/README.md#checks-by-what-you-changed). If you touched updates, signing or Sparkle, run `make -C macos selftest-update`.
-3. **Check what the app contains.** A missing firmware or remote side is only a warning in the build, and nothing later stops the release:
-
-   ```sh
-   make -C macos app
-   ls macos/build/BlitzKVM.app/Contents/Resources/Firmware   # Firmware.json and one .xz per build in it
-   ls macos/build/BlitzKVM.app/Contents/Resources/Remote     # blitzkvm-remote, pam_blitzkvm.so, 2 plists, 2 scripts
-   ```
-
-4. **Push** the commit to `main` and wait for CI.
-5. **Write the release notes** in Markdown, outside the repository. The update window and the GitHub release show them.
-6. **Check what the script checks**, because it does so only after the upload to Apple: the tree is clean, `HEAD` is `origin/main`, and the tag is new.
-
-   ```sh
-   git fetch origin main && git status -sb && git rev-parse HEAD origin/main
-   gh release view v<version> -R wottpal/blitzkvm     # must say: release not found
-   ```
-
-7. **Release.** Give the notes as an absolute path; a relative one is looked up in `macos/`.
+3. **Push** the commit to `main` and wait for CI.
+4. **Write the release notes** in Markdown, outside the repository. The update window and the GitHub release show them.
+5. **Release.** Use an absolute path for the notes. Make refuses a relative path before it builds.
 
    ```sh
    make -C macos release NOTES=/tmp/notes.md
    ```
 
-This builds and signs the app, has Apple notarize it (usually a few minutes) and runs `macos/scripts/release.sh`. The script refuses uncommitted changes, a `HEAD` that isn't `origin/main`, an app that isn't notarized or isn't of `HEAD`, a keychain key that doesn't match `SUPublicEDKey`, and an existing release. Then it signs the appcast, makes delta updates from the last five releases and publishes `v<version>` as the latest release. macOS may ask to let `generate_keys` and `generate_appcast` use the key: allow it.
+After the build and before the upload to Apple, `macos/scripts/release.sh --check` checks the notes file, a clean tree, `HEAD` against `origin/main`, the build number, a new tag and release, and the update key against `SUPublicEDKey`. It also checks the bundled manifest and each unpacked firmware build against `Support/Firmware.json`, all remote files and both remote binaries' signatures against the app's team.
+
+After notarization, `release.sh` repeats those checks and verifies the staple. It archives the checked app, signs the appcast, makes delta updates from the last five releases and publishes `v<version>` as the latest release. Allow `generate_keys` and `generate_appcast` to use the key if macOS asks.
 
 ### Verify after publishing
 
@@ -243,7 +230,7 @@ Nothing reaches users before the last step: `gh` uploads into a draft and publis
 | `notarize needs a Developer ID Application identity` | The certificate is missing ([release Mac](#the-release-mac)) |
 | The upload to Apple fails | Read the last lines. Check that Xcode is still signed in and that the team has no agreement to accept, then run the command again |
 | `not notarized after 30 minutes` | The last output from Apple is printed below it. Run the command again; it uploads a new build |
-| `release: …` refuses, and the fix needs no commit (wrong notes path, missing key, no network) | Fix it, then run only the last step: `sh macos/scripts/release.sh /tmp/notes.md`. Don't run `make -C macos app` in between, it replaces the notarized app |
+| `release: …` refuses and the fix needs no commit | Fix it. Before notarization, repeat the release command. After notarization, run only `sh macos/scripts/release.sh /tmp/notes.md`. Rebuilding replaces the notarized app |
 | `release: …` refuses, and the fix needs a commit | Push it and start again with `make -C macos release` |
 | `gh` fails during the upload | It tries to remove its draft. Look at `gh release list -R wottpal/blitzkvm`. If `v<version>` is still there **as a draft**, delete it with `gh release delete v<version> -R wottpal/blitzkvm`, then run the last step as above |
 

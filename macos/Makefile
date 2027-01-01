@@ -16,7 +16,7 @@
 #   make run DEVICE=jetkvm.local
 #   make install    copy the app to /Applications
 #   make notarize   notarize (Xcode account) and staple, for use on other Macs
-#   make release NOTES=notes.md   notarize HEAD and publish it for the updater
+#   make release NOTES=/tmp/notes.md   notarize HEAD and publish it for the updater
 #
 # Prefer the installed app's team when the keychain has several Developer
 # IDs. Switching teams invalidates Accessibility even with the same bundle ID.
@@ -64,7 +64,7 @@ firmware:
 	sh scripts/bundle-firmware.sh "$(FORK_BINARY)" Support/Firmware.json build/firmware
 
 licenses: engine swift
-	sh scripts/licenses.sh Support/Firmware.json build/licenses/Licenses.txt
+	bash scripts/licenses.sh Support/Firmware.json build/licenses/Licenses.txt
 
 # The remote side of approvals, which JetKVM Setup installs on the remote
 # Mac: ../remote's own build (blitzkvm-remote for arm64, pam_blitzkvm.so,
@@ -73,6 +73,10 @@ licenses: engine swift
 # its daemon requires of its agent). Left out, with a warning, while
 # ../remote doesn't build, so the app still does.
 REMOTE_FILES := blitzkvm-remote pam_blitzkvm.so xyz.scio.blitzkvm.remote.plist xyz.scio.blitzkvm.remote.agent.plist install.sh uninstall.sh
+.PHONY: check-release-bundle
+check-release-bundle:
+	@bash scripts/check-release-bundle.sh "$(APP)" $(REMOTE_FILES)
+
 remote:
 	@rm -rf build/remote
 	@if [ -f ../remote/Makefile ] && $(MAKE) -C ../remote SIGN_IDENTITY="$(SIGN_IDENTITY)" SIGN_FLAGS="$(SIGN_FLAGS)" \
@@ -257,6 +261,12 @@ install: app
 # app-specific password), staples, and leaves build/BlitzKVM.zip to
 # hand out (also copied to COPY_TO). See scripts/notarize.sh.
 notarize: app
+ifneq ($(filter release,$(MAKECMDGOALS)),)
+ifeq ($(filter /%,$(firstword $(NOTES))),)
+$(error release needs an absolute path, e.g. NOTES=/tmp/notes.md)
+endif
+	sh scripts/release.sh --check "$(NOTES)"
+endif
 	@test "$(SIGN_IDENTITY)" != "-" || { echo "notarize needs a Developer ID Application identity" >&2; exit 2; }
 	scripts/notarize.sh "$(APP)" "$(TEAM_ID)" build/notarized
 	rm -rf "$(APP)"
