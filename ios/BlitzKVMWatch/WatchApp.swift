@@ -15,7 +15,7 @@ struct BlitzKVMWatchApp: App {
                 if let center = model.center {
                     RequestsView(center: center)
                 } else {
-                    ContentUnavailableView("No Passcode", systemImage: "lock.slash", description: Text(model.keysError ?? ""))
+                    ContentUnavailableView(model.keysError?.title ?? "", systemImage: "lock.slash", description: Text(model.keysError?.text ?? ""))
                 }
             }
             .environment(model)
@@ -71,51 +71,83 @@ final class WatchDelegate: NSObject, WKApplicationDelegate, UNUserNotificationCe
 
     /// Approve only on requests the iPhone checked and that need no
     /// password, and not for who wants to read every request to its end.
-    static func registerCategories() {
+    /// Nothing before an owner admitted this Watch: once it registers a
+    /// category, the actions no longer go to the iPhone.
+    @MainActor static func registerCategories() {
+        let model = WatchModel.shared
+        let admitted = model.center?.brokers.contains(where: model.isAdmitted) == true
+        guard registered?.admitted != admitted || registered?.readsToEnd != WatchModel.readsToEnd else { return }
+        registered = (admitted, WatchModel.readsToEnd)
         let approve = UNNotificationAction(identifier: AppConfig.approveAction, title: "Approve", options: [.authenticationRequired])
         let deny = UNNotificationAction(identifier: AppConfig.denyAction, title: "Deny", options: [.destructive, .authenticationRequired])
-        UNUserNotificationCenter.current().setNotificationCategories([
+        UNUserNotificationCenter.current().setNotificationCategories(!admitted ? [] : [
             UNNotificationCategory(identifier: AppConfig.approvableCategory, actions: WatchModel.readsToEnd ? [deny] : [approve, deny],
                                    intentIdentifiers: []),
             UNNotificationCategory(identifier: AppConfig.category, actions: [deny], intentIdentifiers: []),
         ])
     }
 
+    @MainActor private static var registered: (admitted: Bool, readsToEnd: Bool)?
+
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                             withCompletionHandler completionHandler: @escaping () -> Void) {
         let content = response.notification.request.content
         let named = content.userInfo[AppConfig.requestKey] as? String
         let id = named ?? String(response.notification.request.identifier.prefix { $0 != "." })
-        let action = response.actionIdentifier, title = content.title
+        let action = response.actionIdentifier
         // Not the async variant: it finishes off the main thread, where
         // watchOS stops the app.
         Task { @MainActor in
-            await Self.handle(action, id: id, title: title)
+            await Self.handle(action, id: id, content: content)
             completionHandler()
         }
     }
 
-    @MainActor private static func handle(_ action: String, id: String, title: String) async {
+    @MainActor private static func handle(_ action: String, id: String, content: UNNotificationContent) async {
         let model = WatchModel.shared
         let r = await model.request(id)
         switch action {
         case AppConfig.approveAction:
-            if let r { await model.approve(r) }
-            if model.answers[id] != .approved { notSent("Not Approved", title) }
+            if let r {
+                guard !WatchModel.readsToEnd, shows(content, r) else {
+                    model.path = [.request(id)]
+                    return tell("Not Approved", "Open BlitzKVM to check this request and answer it there.")
+                }
+                await model.approve(r)
+            }
+            report("Not Approved", id, content, counted: ["approved", "done"])
         case AppConfig.denyAction:
             if let r { await model.deny(r) }
-            if model.answers[id] != .denied { notSent("Not Denied", title) }
+            report("Not Denied", id, content, counted: ["denied"])
         default:
-            if r != nil { model.path = [id] }
+            if r != nil { model.path = [.request(id)] }
         }
+    }
+
+    /// The wearer approves what the notification showed, so that must be
+    /// what the request, as this Watch checked it, says.
+    @MainActor private static func shows(_ content: UNNotificationContent, _ r: OpenRequest) -> Bool {
+        guard let roster = WatchModel.shared.center?.roster(r.brokerID) else { return false }
+        let text = NotificationText(request: r.verified, roster: roster, brokerID: r.brokerID)
+        return text.approvable && text.isShown(by: content)
     }
 
     /// The notification is gone once answered: without this, an answer that
     /// went nowhere looks like one that worked.
-    private static func notSent(_ outcome: String, _ title: String) {
+    @MainActor private static func report(_ failure: String, _ id: String, _ content: UNNotificationContent, counted: [String]) {
+        let r = WatchModel.shared.find(id)
+        if let r, counted.contains(r.state) { return }
+        if r?.state == "pending", r?.answered != nil {
+            tell("Not Confirmed", "Your answer to “\(content.title)” was sent, but the JetKVM hasn't confirmed it.")
+        } else {
+            tell(failure, "“\(content.title)” ended, or your answer didn't get through. Open BlitzKVM to check.")
+        }
+    }
+
+    private static func tell(_ title: String, _ body: String) {
         let content = UNMutableNotificationContent()
-        content.title = outcome
-        content.body = "“\(title)” ended, or your answer didn't get through. Open BlitzKVM to check."
+        content.title = title
+        content.body = body
         content.sound = .default
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }

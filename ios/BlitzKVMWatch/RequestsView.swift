@@ -5,7 +5,11 @@ import SwiftUI
 struct RequestsView: View {
     @ObservedObject var center: ApprovalCenter
     @Environment(WatchModel.self) private var model
+    /// Opened by themselves: not again after the wearer went back.
+    @State private var opened = Set<String>()
     private var waiting: [OpenRequest] { center.requests.filter(\.waits) }
+    /// JetKVMs that send nothing: not admitted yet, removed or out of reach.
+    private var quiet: [PairedBroker] { center.brokers.filter { !model.isAdmitted($0) || model.trouble[$0.id] != nil } }
 
     var body: some View {
         @Bindable var model = model
@@ -13,47 +17,61 @@ struct RequestsView: View {
             Group {
                 if center.brokers.isEmpty {
                     empty("Not Paired", "applewatch.radiowaves.left.and.right",
-                          model.pairingError ?? "On your iPhone, open BlitzKVM › Settings › Approvals and choose Add Apple Watch.")
-                } else if !center.brokers.contains(where: model.isAdmitted) {
-                    joining
-                } else if waiting.isEmpty {
+                          model.pairingError ?? "On your iPhone, open BlitzKVM › Settings › Paired JetKVMs and choose Add Apple Watch.")
+                } else if waiting.isEmpty, quiet.isEmpty, model.pairingError == nil {
                     empty("All Clear", "checkmark.shield", "Requests from your computers show here.")
                 } else {
-                    List(waiting) { r in
-                        NavigationLink(value: r.id) { row(r) }
+                    List {
+                        ForEach(waiting) { r in
+                            NavigationLink(value: WatchModel.Screen.request(r.id)) { row(r) }
+                        }
+                        if let error = model.pairingError { problem(error) }
+                        ForEach(quiet) { b in
+                            switch model.trouble[b.id] {
+                            case .removed: problem("This Watch is no longer an approver of \(b.name). Pair it again, or remove \(b.name) in Settings.")
+                            case .unreachable: problem("The relay of \(b.name) can't be reached. Its requests don't show here.")
+                            case nil: joining(b)
+                            }
+                        }
                     }
                 }
             }
             .navigationTitle("Requests")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    NavigationLink { WatchSettingsView() } label: { Label("Settings", systemImage: "gear") }
+                    NavigationLink(value: WatchModel.Screen.settings) { Label("Settings", systemImage: "gear") }
                 }
             }
-            .navigationDestination(for: String.self) { ReviewView(center: center, id: $0) }
+            .navigationDestination(for: WatchModel.Screen.self) { screen in
+                switch screen {
+                case let .request(id): ReviewView(center: center, id: id).id(id)
+                case .settings: WatchSettingsView(center: center)
+                }
+            }
         }
-        .onChange(of: waiting.map(\.id), initial: true) { old, ids in
-            if model.path.isEmpty, ids.count == 1, old != ids || old.count == 1 { model.path = ids }
-        }
+        .onChange(of: waiting.map(\.id), initial: true) { openSingle() }
+        .onChange(of: model.path.isEmpty) { openSingle() }
+    }
+
+    private func openSingle() {
+        guard model.path.isEmpty, waiting.count == 1, let id = waiting.first?.id, opened.insert(id).inserted else { return }
+        model.path = [.request(id)]
     }
 
     private func empty(_ title: String, _ symbol: String, _ text: String) -> some View {
         ContentUnavailableView(title, systemImage: symbol, description: Text(text))
     }
 
-    private var joining: some View {
-        ScrollView {
-            VStack(spacing: 6) {
-                ProgressView()
-                Text("Add this Watch on your Mac").font(.headline).multilineTextAlignment(.center)
-                Text("Compare the ID:").font(.footnote).foregroundStyle(.secondary)
-                Text(grouped(center.keys.id)).font(.footnote.monospaced()).multilineTextAlignment(.center)
-            }
-        }
+    private func problem(_ text: String) -> some View {
+        Label(text, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(.orange)
     }
 
-    private func grouped(_ id: String) -> String {
-        stride(from: 0, to: id.count, by: 4).map { String(id.dropFirst($0).prefix(4)) }.joined(separator: " ")
+    private func joining(_ b: PairedBroker) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Add this Watch on your Mac").font(.headline)
+            Text("It asks to join \(b.name). Compare the ID:").font(.footnote).foregroundStyle(.secondary)
+            Text(WatchSettingsView.grouped(center.keys.id)).font(.footnote.monospaced())
+        }
     }
 
     private func row(_ r: OpenRequest) -> some View {
@@ -66,6 +84,8 @@ struct RequestsView: View {
 }
 
 struct WatchSettingsView: View {
+    @ObservedObject var center: ApprovalCenter
+    @Environment(WatchModel.self) private var model
     @AppStorage(WatchModel.readsToEndKey) private var readsToEnd = false
 
     var body: some View {
@@ -76,8 +96,25 @@ struct WatchSettingsView: View {
             } footer: {
                 Text("Approve works only after you scrolled through the whole request, and no longer in notifications.")
             }
+            if !center.brokers.isEmpty {
+                Section {
+                    ForEach(center.brokers) { Text($0.name) }
+                        .onDelete { rows in rows.map { center.brokers[$0] }.forEach(model.remove) }
+                } header: {
+                    Text("Paired JetKVMs")
+                } footer: {
+                    Text("Swipe to remove one here. To take this Watch off it, remove it on your Mac too.")
+                }
+            }
+            Section("This Watch's ID") {
+                Text(Self.grouped(center.keys.id)).font(.footnote.monospaced())
+            }
         }
         .navigationTitle("Settings")
+    }
+
+    static func grouped(_ id: String) -> String {
+        stride(from: 0, to: id.count, by: 4).map { String(id.dropFirst($0).prefix(4)) }.joined(separator: " ")
     }
 }
 
@@ -91,21 +128,26 @@ struct ReviewView: View {
     @State private var reachedEnd = false
     @AppStorage(WatchModel.readsToEndKey) private var readsToEnd = false
     private var seen: Bool { reachedEnd || !readsToEnd }
+    /// A request opens by itself, maybe under a finger that was about to tap
+    /// something else: the answers work a moment later.
+    @State private var settled = false
 
     var body: some View {
         let open = center.requests.first { $0.id == id }
         let r = open ?? center.history.first { $0.id == id }
         Group {
             if let r {
-                if open?.waits == true, model.answers[id] == nil || isFailed { review(r) } else { outcome(r) }
+                if open?.waits == true, model.answers[id] != .sending { review(r) } else { outcome(r) }
             } else {
                 ContentUnavailableView("Gone", systemImage: "clock.badge.xmark", description: Text("This request ended."))
             }
         }
         .navigationBarTitleDisplayMode(.inline)
+        .task {
+            try? await Task.sleep(for: .milliseconds(700))
+            settled = true
+        }
     }
-
-    private var isFailed: Bool { if case .failed = model.answers[id] { true } else { false } }
 
     private func review(_ r: OpenRequest) -> some View {
         let s = ApprovalSummary(r, broker: center.broker(r.brokerID), passwordStored: false, me: center.keys.id)
@@ -140,6 +182,7 @@ struct ReviewView: View {
             ToolbarItemGroup(placement: .bottomBar) {
                 Button("Deny", systemImage: "xmark") { Task { await model.deny(r) } }
                     .tint(.red)
+                    .disabled(!settled)
                 Text(s.code).font(.title3.monospacedDigit().weight(.semibold))
                     .padding(.horizontal, 12)
                     .background(.black, in: Capsule()) // a long command scrolls under it
@@ -147,32 +190,35 @@ struct ReviewView: View {
                 // An arrow until the whole request was on screen.
                 Button("Approve", systemImage: seen || needsPhone ? "checkmark" : "arrow.down") { Task { await model.approve(r) } }
                     .tint(needsPhone || !seen ? .gray : .green)
-                    .disabled(needsPhone || !seen)
+                    .disabled(needsPhone || !seen || !settled)
             }
         }
     }
 
+    /// How it stands, by the JetKVM's word: another device may have been
+    /// faster, and an answer that was sent isn't one that counted.
     private func outcome(_ r: OpenRequest) -> some View {
-        let answer = model.answers[id]
-        let (title, symbol, tint): (String, String, Color) = switch (answer, r.state) {
-        // The JetKVM's word first: another device may have been faster.
-        case (_, "failed"): ("Failed", "exclamationmark.triangle.fill", .orange)
-        case (_, "unconfirmed"): ("Not Confirmed", "questionmark.circle.fill", .orange)
-        case (.approved, "approved"), (.approved, "done"), (.approved, "pending"): ("Approved", "checkmark.circle.fill", .green)
-        case (.denied, "denied"), (.denied, "pending"): ("Denied", "xmark.circle.fill", .red)
-        case (_, "approved"), (_, "done"): ("Approved Elsewhere", "checkmark.circle", .secondary)
-        case (_, "denied"): ("Denied Elsewhere", "xmark.circle", .secondary)
-        case (_, "pending"): ("Sending…", "paperplane", .secondary)
-        case (_, "expired"): ("Expired", "clock.badge.xmark", .secondary)
+        let mine = r.by == nil || r.by == center.keys.id
+        let (title, symbol, tint): (String, String, Color) = switch r.state {
+        case "pending" where model.answers[id] == .sending: ("Sending…", "paperplane", .secondary)
+        case "pending": ("Waiting for the JetKVM…", "paperplane", .secondary)
+        case "approved", "done": mine ? ("Approved", "checkmark.circle.fill", .green) : ("Approved Elsewhere", "checkmark.circle", .secondary)
+        case "denied": mine ? ("Denied", "xmark.circle.fill", .red) : ("Denied Elsewhere", "xmark.circle", .secondary)
+        case "failed": ("Failed", "exclamationmark.triangle.fill", .orange)
+        case "unconfirmed": ("Not Confirmed", "questionmark.circle.fill", .orange)
+        case "expired": ("Expired", "clock.badge.xmark", .secondary)
         default: ("Withdrawn", "clock.badge.xmark", .secondary)
         }
+        let bad = ["failed", "unconfirmed"].contains(r.state)
         return VStack(spacing: 8) {
             Image(systemName: symbol).font(.system(size: 52)).foregroundStyle(tint).contentTransition(.symbolEffect(.replace))
-            Text(title).font(.headline)
+            Text(title).font(.headline).multilineTextAlignment(.center)
+            if bad, let note = r.note { Text(note).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center) }
         }
-        .task(id: answer) {
-            guard answer == .approved || answer == .denied else { return }
-            try? await Task.sleep(for: .seconds(1.8))
+        // Makes room for the next request, once nothing follows any more.
+        .task(id: r.state) {
+            guard r.state != "pending", !(r.state == "approved" && Kind.isTyping(r.ask.kind)) else { return }
+            try? await Task.sleep(for: .seconds(bad ? 5 : 1.8))
             if !Task.isCancelled { dismiss() }
         }
     }

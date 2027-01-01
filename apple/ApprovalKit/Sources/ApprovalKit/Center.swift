@@ -487,8 +487,9 @@ public final class ApprovalCenter: ObservableObject {
 
     /// Pairs with an invite: remembers the broker and returns the
     /// enrollment box to send (relay `enroll` endpoint, or a direct socket).
-    public func join(_ invite: PairingInvite) throws -> Data {
-        let enroll = try Envelope.sign(Enroll(token: invite.token.data, approver: me), type: "enroll", with: keys.presence)
+    /// `presence`: the presence key behind a check that was made already.
+    public func join(_ invite: PairingInvite, presence: EnvelopeSigner? = nil) throws -> Data {
+        let enroll = try Envelope.sign(Enroll(token: invite.token.data, approver: me), type: "enroll", with: presence ?? keys.presence)
         let message = try JSONSerialization.data(withJSONObject: ["op": "enroll", "enroll": json(enroll)])
         let box = try Box.seal(message, to: invite.broker.seal.data)
         if broker(invite.broker.id) == nil {

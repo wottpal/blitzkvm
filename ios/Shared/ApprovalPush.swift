@@ -1,5 +1,6 @@
 import ApprovalKit
 import Foundation
+import UserNotifications
 
 /// What the relay's push carries: `{"bka":{"b":<broker id>,"x":<box b64>}}`;
 /// `x` is missing when the box didn't fit (the app fetches its outbox).
@@ -100,6 +101,25 @@ struct NotificationText: Equatable {
         if !s.chain.isEmpty { extras[AppConfig.chainKey] = s.chain.map(\.name).joined(separator: " ← ") }
         let flagged = s.chain.filter(\.flagged).map { "\($0.name): \($0.signer ?? "")" }
         if !flagged.isEmpty { extras[AppConfig.warningKey] = flagged.joined(separator: "\n") }
+    }
+
+    /// The userInfo keys only the extension sets, from a request it checked.
+    private static let checkedKeys = [AppConfig.requestKey, AppConfig.detailKey, AppConfig.chainKey, AppConfig.warningKey]
+
+    /// Takes out what a push brought under those keys: the relay writes the
+    /// push, and isn't trusted with what a request says.
+    static func strip(_ content: UNMutableNotificationContent) {
+        for key in checkedKeys { content.userInfo[key] = nil }
+    }
+
+    /// Whether a notification showed exactly this. The relay can send one
+    /// the extension never sees, with a text of its own and a real request's
+    /// id: an answer to that isn't an answer to this request.
+    func isShown(by content: UNNotificationContent) -> Bool {
+        var expected = extras
+        expected[AppConfig.requestKey] = requestID
+        return content.title == title && content.subtitle.isEmpty && content.body == body
+            && Self.checkedKeys.allSatisfy { content.userInfo[$0] as? String == expected[$0] && (content.userInfo[$0] == nil) == (expected[$0] == nil) }
     }
 
     init(_ message: PushedMessage) {

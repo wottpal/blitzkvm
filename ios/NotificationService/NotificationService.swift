@@ -19,6 +19,7 @@ final class NotificationService: UNNotificationServiceExtension {
             contentHandler(request.content)
             return
         }
+        NotificationText.strip(content)
         // A quiet push (a request that ended) has nothing to deny, also when
         // it can't be opened.
         content.categoryIdentifier = request.content.interruptionLevel == .passive ? "" : AppConfig.category
