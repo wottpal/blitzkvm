@@ -16,7 +16,7 @@
 | GitHub | The Mac app: once a day for the update feed, when you choose Check for Updates…, and to download an update. Settings › General turns the daily check off | Your internet address, and the app's version in the request's header |
 | `pkgs.tailscale.com` | The Mac app, only when you install Tailscale from Device Settings. Your browser then opens Tailscale's login page | Your internet address |
 | `stun.cloudflare.com`, `stun.l.google.com` | The Mac and iPhone apps, only when they connect to a JetKVM over the Tailscale it runs itself ([direct path](#direct-path)) | Your internet address |
-| Your relay | The Mac app while approvals are on and a relay is set; the iPhone app once paired | [See below](#the-relay) |
+| Your relay | The Mac app while approvals are on and a relay is set; the iPhone and Apple Watch apps once paired | [See below](#the-relay) |
 
 In the local network the Mac app briefly announces `_blitzkvm._tcp`, to learn whether macOS allows it Local Network access, and the iPhone app looks for `_jetkvm._tcp` while you add a computer.
 
@@ -71,6 +71,7 @@ On the Mac it is on by default; Settings › General › Connect directly over t
 
 - **Requests** are signed by the remote Mac's root service and by the JetKVM, with the picture of the screen that comes along.
 - **Decisions** are signed with a key in your device's Secure Enclave. For sudo and `blitzkvm-remote confirm` the remote Mac checks them itself, against a list that only your owner devices can sign.
+- **An Apple Watch** has keys of its own. The iPhone hands it the pairing code and the text of its notifications, never a key or a password.
 - **Messages** to and from your devices are sealed end to end, through the relay too.
 - **A password** travels encrypted to a key made for that one request. It is typed only into a window that the remote Mac's root service checked: 1Password, macOS's own password dialogs or the lock screen.
 - **Browsers** can't reach the approval service on the JetKVM.

@@ -5,6 +5,7 @@ import SwiftUI
 struct DevicesView: View {
     @Environment(AppModel.self) private var model
     @EnvironmentObject private var center: ApprovalCenter
+    @State private var addingWatch = false
 
     var body: some View {
         Group {
@@ -16,6 +17,14 @@ struct DevicesView: View {
                 }
             }
         }
+        .safeAreaInset(edge: .bottom) {
+            if WatchLink.shared.isInstalled {
+                Button("Add Apple Watch", systemImage: "applewatch") { addingWatch = true }
+                    .buttonStyle(.bordered)
+                    .padding()
+            }
+        }
+        .sheet(isPresented: $addingWatch) { AddWatchView() }
         .navigationTitle("Approvals")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

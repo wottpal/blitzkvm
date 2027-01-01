@@ -1,4 +1,5 @@
 import ApprovalKit
+import UserNotifications
 import XCTest
 @testable import BlitzKVM
 
@@ -21,6 +22,57 @@ final class NotificationTextTests: XCTestCase {
         XCTAssertEqual(text.thread, f.brokerID)
         XCTAssertEqual(text.requestID, ask.id)
         XCTAssertEqual(text.body.count, "Code 00 · sudo".count, "two-digit code")
+    }
+
+    /// The Watch approves from a notification only without a password, and
+    /// shows there what the short text leaves out.
+    func testWhatTheWatchGets() throws {
+        let f = try Fixture()
+        func text(_ secret: String, signer: String) throws -> NotificationText {
+            var ask = f.ask(secret: secret)
+            ask.detail = "Restart it"
+            ask.requester = Requester(uid: 501, user: "alex", chain: [ApprovalKit.Process(pid: 2, name: "sudo", signer: "apple"),
+                                                                     ApprovalKit.Process(pid: 1, name: "node", signer: signer)])
+            return try XCTUnwrap(try self.text(f, f.userInfo(box: try f.requestBox(ask))))
+        }
+        let plain = try text(SecretKind.none, signer: "apple")
+        XCTAssertTrue(plain.approvable)
+        XCTAssertEqual(plain.extras, [AppConfig.detailKey: "Restart it", AppConfig.chainKey: "sudo ← node"])
+        XCTAssertEqual(try text(SecretKind.none, signer: "unsigned").extras[AppConfig.warningKey], "node: Unsigned")
+        let password = try f.requestBox(f.ask(kind: Kind.securityAgent, title: "x", secret: SecretKind.mac))
+        XCTAssertEqual(try self.text(f, f.userInfo(box: password))?.approvable, false)
+    }
+
+    /// The relay plays the attacker: it knows a request's id and writes the
+    /// push. Only the text the request itself gives counts as shown.
+    func testAForgedNotificationIsntTheRequest() throws {
+        let f = try Fixture()
+        var ask = f.ask(secret: SecretKind.none)
+        ask.requester = Requester(uid: 501, user: "alex", chain: [ApprovalKit.Process(pid: 1, name: "node", signer: "unsigned")])
+        let text = try XCTUnwrap(try self.text(f, f.userInfo(box: try f.requestBox(ask))))
+        func content(_ change: (UNMutableNotificationContent) -> Void = { _ in }) -> UNNotificationContent {
+            let c = UNMutableNotificationContent()
+            c.title = text.title
+            c.body = text.body
+            c.userInfo = text.extras
+            c.userInfo[AppConfig.requestKey] = text.requestID
+            change(c)
+            return c
+        }
+        XCTAssertTrue(text.isShown(by: content()))
+        XCTAssertNotNil(text.extras[AppConfig.warningKey])
+        XCTAssertFalse(text.isShown(by: content { $0.title = "Mac mini: sudo brew update" }))
+        XCTAssertFalse(text.isShown(by: content { $0.subtitle = "Only a test" }))
+        XCTAssertFalse(text.isShown(by: content { $0.body = "Code 12 · sudo" }))
+        XCTAssertFalse(text.isShown(by: content { $0.userInfo[AppConfig.warningKey] = nil }), "a warning left out")
+        XCTAssertFalse(text.isShown(by: content { $0.userInfo[AppConfig.detailKey] = "Harmless" }))
+        XCTAssertFalse(text.isShown(by: content { $0.userInfo[AppConfig.requestKey] = nil }))
+        // Nor does a push get such keys past the extension.
+        let pushed = UNMutableNotificationContent()
+        pushed.userInfo = ["bka": ["b": "x"], AppConfig.requestKey: "id", AppConfig.detailKey: "Harmless",
+                           AppConfig.chainKey: "sudo", AppConfig.warningKey: "none"]
+        NotificationText.strip(pushed)
+        XCTAssertEqual(pushed.userInfo.keys.compactMap { $0 as? String }, ["bka"])
     }
 
     func testKindNames() throws {

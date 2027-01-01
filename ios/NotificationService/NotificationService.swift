@@ -19,6 +19,7 @@ final class NotificationService: UNNotificationServiceExtension {
             contentHandler(request.content)
             return
         }
+        NotificationText.strip(content)
         // A quiet push (a request that ended) has nothing to deny, also when
         // it can't be opened.
         content.categoryIdentifier = request.content.interruptionLevel == .passive ? "" : AppConfig.category
@@ -35,6 +36,8 @@ final class NotificationService: UNNotificationServiceExtension {
         content.body = text.body
         content.threadIdentifier = text.thread
         if let id = text.requestID { content.userInfo[AppConfig.requestKey] = id }
+        for (key, value) in text.extras { content.userInfo[key] = value }
+        if text.approvable { content.categoryIdentifier = AppConfig.approvableCategory }
         if text.ended || text.requestID == nil {
             content.categoryIdentifier = "" // nothing (left) to deny
         }

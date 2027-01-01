@@ -18,6 +18,7 @@ The [repository's rules](../README.md#rules-for-contributors-and-agents) apply. 
 ## Requirements
 
 - Xcode 27.1 or later: the iOS 27.1 SDK knows the iPhone Duo's fold. The code builds in the Swift 5 language mode.
+- Xcode's watchOS platform (Settings › Components), for the Apple Watch app inside the iPhone app.
 - Go: a build phase (`scripts/build-engine.sh`) builds the engine. Any recent `go` downloads the version `go.mod` pins.
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`), only to change the project.
 - An iPhone with iOS 18 or later, with Face ID or Touch ID and a passcode for approvals. The [simulator](#simulator) does for most work.
@@ -41,7 +42,7 @@ cp ios/Config/Local.xcconfig.example ios/Config/Local.xcconfig
 
 Signing is automatic. The first signed build registers these with the team:
 
-- the App IDs `com.fmdlabs.blitzkvm` and `com.fmdlabs.blitzkvm.notifications`;
+- the App IDs `com.fmdlabs.blitzkvm`, `com.fmdlabs.blitzkvm.notifications` and `com.fmdlabs.blitzkvm.watchkitapp`;
 - Push Notifications and Time Sensitive Notifications;
 - the App Group `group.com.fmdlabs.blitzkvm`, which holds the paired JetKVMs and their rosters;
 - the keychain group `<team>.com.fmdlabs.blitzkvm.shared`, which holds the approver's keys. The extension reads the seal key from it. Info.plist repeats the group as `BKKeychainAccessGroup`; a build without a team uses the default group.
@@ -243,6 +244,8 @@ The app registers its token with a JetKVM's relay once that JetKVM has admitted 
 
 A push is a Time Sensitive alert (category `APPROVAL`) with `{"bka":{"b":<broker>,"x":<box>}}`. The extension opens the box with the seal key, checks the request against the roster the app saved in the App Group, and shows "<computer>: <title>" and "Code <code> · <kind>". If anything doesn't check out, the relay's generic text stays. **Deny** works from the notification, after unlocking: the transport key signs it. Approving always happens in the app, because Face ID can't run in an extension.
 
+A request that checked out and needs no password gets the category `APPROVAL_CHECKED`, and its detail, processes and unsigned code in `userInfo`. The iPhone treats it like the others. The Watch, to which iOS forwards notifications while the iPhone is locked, offers **Approve** on it. The relay writes the push and could send one the extension never sees, so before it approves, the Watch compares what the notification showed with the request it checked itself (`NotificationText.isShown`); if they differ, it approves nothing and says so.
+
 When a request ends, the broker sends a quiet push. The extension removes the request's earlier notifications and shows how it ended ("Approved on …", "Expired"). If the action fails later or the computer disconnects, another quiet push corrects that (firmware 0.5.11-fork.2 or later).
 
 ### Withdrawn requests
@@ -263,6 +266,12 @@ A disconnect stays visible either way.
 
 A JetKVM without a relay can't be paired with an iPhone; the app says so. Removing a JetKVM in the app forgets it and the passwords of its computers here, and takes this iPhone's push tokens off its relay. The iPhone stays an approver until an owner removes it on their Mac.
 
+### Apple Watch
+
+`BlitzKVMWatch` is an approver of its own, embedded in the iPhone app: its own keys, its own place in the roster and its own way to the relay. It enrolls with the platform `ios`, since the broker and the remote Mac know only `ios` and `macos`. The iPhone scans a second pairing code (Paired JetKVMs › Add Apple Watch, shown once the Watch has the app) and hands it over through WatchConnectivity; then steps 3 and on are the same, without a push token.
+
+It approves only what needs no password, after `deviceOwnerAuthenticationWithWristDetection`: unlocked and on the wrist, or its passcode. It says Approved only once the JetKVM does: the relay takes an answer also when the JetKVM is away. It registers its notification actions only once an owner admitted it, since from then on iOS no longer runs them on the iPhone. **Not tried on a real Watch yet:** forwarded notifications, the wrist check, and whether the Secure Enclave key then signs without asking for the passcode. The simulator has none of the three.
+
 ## Approving
 
 One Face ID per approval: the app evaluates an `LAContext`, then uses it for the Secure Enclave's presence key, which signs the approval, and for the vault key when a password goes with it. Both keys need the Face ID enrolled now (`.biometryCurrentSet`). Enrolling another face ends them: Settings › Reset Keys…, then pair again.
@@ -282,6 +291,7 @@ The app asks the relay on launch, on returning to the foreground and on a notifi
 | `Engine/`, `scripts/` | The engine's C header and its build |
 | `NotificationService/` | The extension that turns the relay's generic alert into the request's text |
 | `Shared/` | Compiled into both: identifiers, push parsing, the notification's text |
+| `BlitzKVMWatch/` | The Apple Watch app; it also compiles `Shared/`, `PairingCode.swift` and `RelayTransport.swift` |
 | `BlitzKVMTests/` | Unit tests: pointer, keyboard, saved computers and the attacks on their passwords, notification text, pairing codes, the approver session without a network |
 | [`apple/ApprovalKit`](../apple/ApprovalKit) | The approval protocol, the relay's endpoints, and how a request reads (`ApprovalSummary`), shared with the Mac app |
 | [`apple/RemoteControlKit`](../apple/RemoteControlKit) | Gestures, zoom, `SessionLayout`, typing tables |
