@@ -11,6 +11,25 @@ final class DaemonMatrixTests: DaemonCase {
 
     func onePasswordAsks() -> [(id: String, ask: Ask, at: Date)] { broker.asked.filter { $0.ask.kind == Kind.onePassword } }
 
+    func testCoveredSudoKeepsCommandAndAnchorNameOutOfLog() throws {
+        var fds: [Int32] = [-1, -1]
+        guard socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0 else { return XCTFail("socketpair") }
+        defer { close(fds[0]); close(fds[1]) }
+        let client = Client(conn: LineConn(fd: fds[0], queue: daemon.queue), peer: PeerCredentials(uid: 0, pid: 6001))
+        daemon.queue.sync {
+            processes.add(ProcInfo(pid: 6000, ppid: 5001, uid: getuid(), comm: "sudo", start: 40),
+                          path: "/usr/bin/sudo", args: ["sudo", "tool", "--token=argument-secret"])
+            processes.procs[5000]?.path = "/tmp/anchor-secret"
+            let anchor = Anchor(pid: 5000, start: 15, name: "anchor-secret")
+            let key = Grants.Key(kind: Kind.sudo, uid: getuid(), anchor: anchor, tty: nil, session: nil)
+            daemon.grants.add(key, minutes: 10, now: Double(daemon.now()))
+            daemon.pam(client, LocalMessage(op: "pam", pid: 6000))
+        }
+        XCTAssertEqual(logged("approved by an earlier grant"), 1)
+        XCTAssertEqual(logged("argument-secret"), 0)
+        XCTAssertEqual(logged("anchor-secret"), 0)
+    }
+
     // MARK: S2: refused asks
 
     /// The broker refuses an ask (its clock isn't set: code `clock`; too

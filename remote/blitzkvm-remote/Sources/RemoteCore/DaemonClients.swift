@@ -173,7 +173,7 @@ extension Daemon {
         // The requester's audit session: the PAM client's is sudo's.
         let key = Chain.anchor(chain).map { Grants.Key(kind: kind, uid: uid, anchor: $0, tty: tty, session: c.peer.session) }
         if let key, grants.covers(key, now: Double(now())) {
-            Log.info("\(kind) for uid \(uid) under \(key.anchor.name) approved by an earlier grant: \(title)")
+            Log.info("\(kind) for uid \(uid) under pid \(key.anchor.pid) approved by an earlier grant")
             return c.reply(text: "BlitzKVM: approved by an earlier grant", outcome: .approved)
         }
         guard roster != nil else {
