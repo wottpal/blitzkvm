@@ -45,5 +45,5 @@ venv/bin/python plot.py
 ./replay.sh out/bench/max_idle.bin /tmp/r.png 2x && venv/bin/python score_render.py 2x /tmp/r.png   # renderer, offline
 ```
 
-- **App restarts re-plug HDMI:** restarting the JetKVM app (e.g. `firmware/fw.sh run`) re-plugs HDMI, and the target leaves full screen. Quality-factor and encoder-parameter changes don't.
+- **App restarts can re-plug HDMI:** on JetKVM's own firmware, restarting the JetKVM app re-plugs HDMI, and the target leaves full screen. The BlitzKVM firmware keeps HDMI plugged while the EDID stays the same. Quality-factor and encoder-parameter changes don't.
 - **Ground truth on a Mac target:** set the JetKVM display's color profile to sRGB, so the pattern isn't converted into the EDID's color profile.
