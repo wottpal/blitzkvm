@@ -20,6 +20,7 @@ struct SettingsView: View {
     private var about: some View {
         Section("About") {
             LabeledContent("Version", value: Self.version)
+            NavigationLink("Licenses") { LicensesView() }
             if let url = URL(string: "https://github.com/wottpal/blitzkvm") {
                 Link("Source Code", destination: url)
             }
@@ -31,6 +32,37 @@ struct SettingsView: View {
         let short = info?["CFBundleShortVersionString"] as? String ?? "?"
         let build = info?["CFBundleVersion"] as? String ?? "?"
         return "\(short) (\(build))"
+    }
+}
+
+private struct LicensesView: View {
+    // Lay out only the paragraphs near the screen, even at the largest text sizes.
+    private static let paragraphs: [String] = {
+        guard let url = Bundle.main.url(forResource: "Licenses", withExtension: "txt"),
+              let text = try? String(contentsOf: url, encoding: .utf8) else {
+            return ["This build is missing its licenses."]
+        }
+        return text.components(separatedBy: "\n\n")
+            .map { $0.trimmingCharacters(in: .newlines) }.filter { !$0.isEmpty }
+    }()
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 16) {
+                ForEach(Self.paragraphs.indices, id: \.self) { index in
+                    let paragraph = Self.paragraphs[index]
+                    if paragraph.hasPrefix("## ") || paragraph.hasPrefix("# ") {
+                        Text(verbatim: String(paragraph.drop(while: { $0 == "#" || $0 == " " })))
+                            .font(.headline).accessibilityAddTraits(.isHeader)
+                    } else {
+                        Text(verbatim: paragraph)
+                    }
+                }
+            }
+            .textSelection(.enabled)
+            .padding()
+        }
+        .navigationTitle("Licenses")
     }
 }
 

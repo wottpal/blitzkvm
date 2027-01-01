@@ -188,14 +188,14 @@ The app isn't released, and releasing it needs the owner. This is what the proje
 - The scheme archives Release, with symbols. An unsigned archive builds.
 - `aps-environment` is `development` in `project.yml`. That is right: automatic signing for the App Store uses `production`.
 - Release builds register with the relay as `production`, and the relay then uses Apple's production push service ([`relay/src/apns.ts`](../relay/src/apns.ts)).
-- App icon, usage texts for the camera, Face ID and the local network, and a privacy manifest for the app and the extension.
+- App icon and usage texts for the camera, Face ID and the local network.
+- [Privacy manifests](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitype) for each target. Both read App Group defaults (`1C8F.1`) and private defaults (`CA92.1`, the extension's fallback). Only the app measures intervals and runs timers (`35F9.1`) and reads file metadata in its container (`C617.1`, including log size). Check both Release executables with `nm -u` and check the sources again when dependencies change. The app links the Go engine.
+- Settings › About › Licenses shows BlitzKVM, AMD FSR 1, Go and the modules that `cmd/blitzkvm-mobile` uses on iOS. The engine build runs `macos/scripts/licenses.sh --ios` with the same Go settings. A missing license stops the build.
 
 **To do before the first upload**
 
 - [ ] **App Store Connect:** a record for `com.fmdlabs.blitzkvm`, and a distribution certificate the team can use.
-- [ ] **Privacy manifest:** it declares only `UserDefaults`. The app also uses `systemUptime`, and the engine's Go runtime brings in `mach_absolute_time`, `stat` and `fstat`. Apple wants [a reason for each](https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api) and refuses uploads without one.
 - [ ] **Export compliance:** the app encrypts with more than iOS's own code (the engine's TLS and DTLS-SRTP come from Go modules), and `ITSAppUsesNonExemptEncryption` isn't set, so App Store Connect asks with every upload. The owner decides the answer. Apple [asks for a French declaration](https://developer.apple.com/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption/) if an app with such encryption is sold in France.
-- [ ] **Licenses:** the app has no licenses screen, though it contains AMD's FSR 1 and the engine's Go modules, whose licenses ask for their notices. The Mac app's list (`macos/scripts/licenses.sh`) covers Sparkle and the firmware too, so it can't be used as it is.
 - [ ] **Push key:** check that the relay's APNs key covers production. Apple lets a key be limited to one environment.
 - [ ] **Build number:** raise `CURRENT_PROJECT_VERSION` for every further upload.
 

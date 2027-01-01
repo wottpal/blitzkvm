@@ -40,7 +40,7 @@ Device Settings › JetKVM has one button for each of these:
 
 - **Firmware:** Install… puts the [BlitzKVM firmware](#blitzkvm-firmware) on the JetKVM, and Update… a newer build of it. The menu next to the button reinstalls a build, switches to JetKVM's own firmware, or restarts the JetKVM. Both builds come with the app, so nothing is downloaded. The JetKVM restarts, which takes about a minute. The build before stays on it as a backup, and the JetKVM goes back to it by itself when the new one doesn't answer within a few minutes, so an install over Tailscale can't lock you out. The Firmware row says so if that happened.
 - **Password:** Set Password…, so that not everyone who can reach the JetKVM controls the computer. It needs 8 to 72 characters and is kept in your keychain. The menu changes it or turns it off.
-- **Tailscale:** Install… downloads the current release from Tailscale, checks it and starts it, without a restart. Your browser opens to log in. Once the JetKVM is on your tailnet, its name (for example `mac-mini-jetkvm.example.ts.net`) is added to the device's addresses. **Turn off key expiry** for it in Tailscale's admin console, or it drops off the tailnet when its key expires. Firmware from 0.5.12 on also has a Tailscale client of its own, off by default. While that one is on, the row shows it and doesn't install another; manage it in the JetKVM's web interface.
+- **Tailscale:** Install… downloads the current release from Tailscale, checks it and starts it, without a restart. Your browser opens to log in. Once the JetKVM is on your tailnet, its name (for example `mac-mini-jetkvm.example.ts.net`) is added to the device's addresses. **Turn off key expiry** for it in Tailscale's admin console, or it drops off the tailnet when its key expires. Firmware from 0.5.12 on also has a Tailscale client of its own, off by default. While that one is on, the row shows it and doesn't install another. In the JetKVM's web interface, open Settings › Remote access › Tailscale on BlitzKVM firmware or Settings › Access › Tailscale on JetKVM's own 0.5.12 firmware.
 
 Installing uses SSH: the app turns on the JetKVM's Developer Mode and adds its own key, keeping any others.
 
@@ -260,6 +260,7 @@ The iPhone app (iOS 18 or later) shows and controls the same computers and answe
 - **More** also has Type Clipboard, Wake, Power (ATX), Picture Quality, Sound (off at first) and BIOS Pointer, for a BIOS that ignores the normal one.
 - **One session per JetKVM:** connecting ends another one. In the background the session goes on for about 20 seconds; after 10 minutes away the app asks before it connects again.
 - **Privacy:** Settings can ask for Face ID before each connection, and stop keeping the last picture of each screen.
+- **Licenses** of the app and the software in it are under Settings › About.
 
 Firmware, agents, virtual media, the serial console and clipboard sync stay on the Mac.
 

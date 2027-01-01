@@ -47,10 +47,12 @@ targets:
         includes: [AppLog.swift, AudioPlayer.swift, EngineProcess.swift, FSR.swift, Keychain.swift, StillRefresh.swift,
                    TextUpscaler.swift, TextUpscalerWeights.swift, VideoDecoder.swift, VideoView.swift]
     preBuildScripts:
-      - name: Build the engine (Go)
+      - name: Build the engine and bundle licenses
         script: exec "$SRCROOT/scripts/build-engine.sh"
         basedOnDependencyAnalysis: false
-        outputFiles: [$(BUILT_PRODUCTS_DIR)/libblitzkvm-engine.a]
+        outputFiles:
+          - $(BUILT_PRODUCTS_DIR)/libblitzkvm-engine.a
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Licenses.txt
     dependencies:
       - package: ApprovalKit
       - package: RemoteControlKit

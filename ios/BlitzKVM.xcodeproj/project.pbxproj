@@ -99,6 +99,7 @@
 		F5954F5D31553964C7E51857 /* AgentBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = E343488711D75F54D4018D42 /* AgentBridge.swift */; };
 		F6823EA9B7BB08EC3917AF3F /* AudioJitterBuffer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F0829296414FB96B36757C9 /* AudioJitterBuffer.swift */; };
 		F6EC6DC261D2287A64AE1A75 /* AppConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DC667EE407739B66C872948 /* AppConfig.swift */; };
+		FAF90146DAD263A6F9E3FD5C /* BundleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A02971E4AC3DAC905B2E904 /* BundleTests.swift */; };
 		FB2269D8EF4CDBC832E2EFB2 /* AgentConnections.swift in Sources */ = {isa = PBXBuildFile; fileRef = F635D8167BDE1E96430EE30C /* AgentConnections.swift */; };
 		FB62197EDF72AD7680E43B65 /* SessionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE35FA46CBBE601566F241F0 /* SessionView.swift */; };
 		FDCEAA24FB01805406F3DE60 /* Approvals.swift in Sources */ = {isa = PBXBuildFile; fileRef = D20407094EC70D8A8C1C00C2 /* Approvals.swift */; };
@@ -194,6 +195,7 @@
 		6718F52AA54AD142C123513F /* Computers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Computers.swift; sourceTree = "<group>"; };
 		75837D4F5CEDEBEEC6E58618 /* LocalShortcut.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalShortcut.swift; sourceTree = "<group>"; };
 		781DCD0BC40E825188491161 /* DeviceLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceLibrary.swift; sourceTree = "<group>"; };
+		7A02971E4AC3DAC905B2E904 /* BundleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BundleTests.swift; sourceTree = "<group>"; };
 		7C1C27A29262CFD3B6F5EE53 /* Keychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Keychain.swift; sourceTree = "<group>"; };
 		7CA4029C6E39C9BBFE8488E5 /* JetKVMSetup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JetKVMSetup.swift; sourceTree = "<group>"; };
 		7DF576435C1ABCA41EACDF94 /* ComputersView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComputersView.swift; sourceTree = "<group>"; };
@@ -290,6 +292,7 @@
 		2753D704F922B2B0FB227F86 /* BlitzKVMTests */ = {
 			isa = PBXGroup;
 			children = (
+				7A02971E4AC3DAC905B2E904 /* BundleTests.swift */,
 				E57F4AF742497618F7C566A4 /* Fixture.swift */,
 				A7C023910E1AFC5688C9128D /* NotificationTextTests.swift */,
 				A9D418EEB964936BA5DC5804 /* PairingCodeTests.swift */,
@@ -568,7 +571,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = FAEBE7BD0EC1CF6443102392 /* Build configuration list for PBXNativeTarget "BlitzKVM" */;
 			buildPhases = (
-				68C51A4BEE179424AEE96A3C /* Build the engine (Go) */,
+				7BD786921740CD7C0F83D419 /* Build the engine and bundle licenses */,
 				BD7F22EB78DA143FA8D3751F /* Sources */,
 				4D6C1089AE8F48EC6129B765 /* Resources */,
 				80DB350151C4ACFD770E2AEB /* Frameworks */,
@@ -660,7 +663,7 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
-		68C51A4BEE179424AEE96A3C /* Build the engine (Go) */ = {
+		7BD786921740CD7C0F83D419 /* Build the engine and bundle licenses */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
@@ -670,11 +673,12 @@
 			);
 			inputPaths = (
 			);
-			name = "Build the engine (Go)";
+			name = "Build the engine and bundle licenses";
 			outputFileListPaths = (
 			);
 			outputPaths = (
 				"$(BUILT_PRODUCTS_DIR)/libblitzkvm-engine.a",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Licenses.txt",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
@@ -697,6 +701,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				FAF90146DAD263A6F9E3FD5C /* BundleTests.swift in Sources */,
 				C5DF814A9B2590F7AB3CE03F /* Fixture.swift in Sources */,
 				B26D49500F7678436265F29E /* NotificationTextTests.swift in Sources */,
 				7EB35B04B9494A55065EDDC7 /* PairingCodeTests.swift in Sources */,
@@ -818,7 +823,7 @@
 		};
 		EF89E67E8A45B89899ABCED9 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			productRef = "TEMP_C2DD1B2C-6983-464F-B849-C89B295A0EF4" /* ApprovalKit */;
+			productRef = "TEMP_196DFBCC-4DDC-4307-A68A-811B611D8B81" /* ApprovalKit */;
 		};
 /* End PBXTargetDependency section */
 
@@ -1184,7 +1189,7 @@
 			isa = XCSwiftPackageProductDependency;
 			productName = ApprovalKit;
 		};
-		"TEMP_C2DD1B2C-6983-464F-B849-C89B295A0EF4" /* ApprovalKit */ = {
+		"TEMP_196DFBCC-4DDC-4307-A68A-811B611D8B81" /* ApprovalKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = ApprovalKit;
 		};

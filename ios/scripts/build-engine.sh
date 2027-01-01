@@ -17,6 +17,10 @@ flags="-isysroot $SDKROOT -target $target"
 cd "$SRCROOT/.."
 mkdir -p "$BUILT_PRODUCTS_DIR"
 # Xcode's variables for the app's own compiler must not reach cgo's.
-exec env -i PATH="$PATH" HOME="$HOME" DEVELOPER_DIR="$DEVELOPER_DIR" \
-	GOOS=ios GOARCH=arm64 CGO_ENABLED=1 CC="$(xcrun --sdk "$PLATFORM_NAME" -f clang) $flags" \
-	go build -trimpath -ldflags "-s -w" -buildmode=c-archive -o "$out" ./cmd/blitzkvm-mobile
+cc="$(xcrun --sdk "$PLATFORM_NAME" -f clang) $flags"
+for_ios() {
+	env -i PATH="$PATH" HOME="$HOME" DEVELOPER_DIR="$DEVELOPER_DIR" \
+		GOOS=ios GOARCH=arm64 CGO_ENABLED=1 CC="$cc" "$@"
+}
+for_ios go build -trimpath -ldflags "-s -w" -buildmode=c-archive -o "$out" ./cmd/blitzkvm-mobile
+for_ios bash macos/scripts/licenses.sh --ios "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Licenses.txt"
