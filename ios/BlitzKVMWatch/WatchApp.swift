@@ -74,8 +74,7 @@ final class WatchDelegate: NSObject, WKApplicationDelegate, UNUserNotificationCe
     /// Nothing before an owner admitted this Watch: once it registers a
     /// category, the actions no longer go to the iPhone.
     @MainActor static func registerCategories() {
-        let model = WatchModel.shared
-        let admitted = model.center?.brokers.contains(where: model.isAdmitted) == true
+        let admitted = WatchModel.shared.answersSomewhere
         guard registered?.admitted != admitted || registered?.readsToEnd != WatchModel.readsToEnd else { return }
         registered = (admitted, WatchModel.readsToEnd)
         let approve = UNNotificationAction(identifier: AppConfig.approveAction, title: "Approve", options: [.authenticationRequired])
@@ -137,7 +136,8 @@ final class WatchDelegate: NSObject, WKApplicationDelegate, UNUserNotificationCe
     @MainActor private static func report(_ failure: String, _ id: String, _ content: UNNotificationContent, counted: [String]) {
         let r = WatchModel.shared.find(id)
         if let r, counted.contains(r.state) { return }
-        if r?.state == "pending", r?.answered != nil {
+        guard let r else { return tell(failure, "This Watch didn't find “\(content.title)”. Answer it on your iPhone or Mac.") }
+        if r.state == "pending", r.answered != nil {
             tell("Not Confirmed", "Your answer to “\(content.title)” was sent, but the JetKVM hasn't confirmed it.")
         } else {
             tell(failure, "“\(content.title)” ended, or your answer didn't get through. Open BlitzKVM to check.")

@@ -17,13 +17,15 @@ final class WatchModel {
     /// An answer on its way. Once sent, the request says how it stands.
     enum Answer: Equatable { case sending, failed(String) }
     /// What keeps requests from coming, by broker.
-    enum Trouble { case unreachable, removed }
+    enum Trouble { case unreachable, removed, noRelay }
 
     private(set) var center: ApprovalCenter?
     private(set) var keysError: (title: String, text: String)?
     private(set) var answers: [String: Answer] = [:]
     private(set) var trouble: [String: Trouble] = [:]
     private(set) var pairingError: String?
+    /// The wearer turned the passcode prompt down: pairing waits for a tap.
+    private(set) var pairingDeclined = false
     var path: [Screen] = []
 
     /// Settings › Read to the End First: Approve waits until the whole
@@ -34,6 +36,7 @@ final class WatchModel {
     @ObservationIgnored private var transport: RelayTransport?
     @ObservationIgnored private var outboxAck: [String: Int64] = [:]
     @ObservationIgnored private var refreshing = Set<String>()
+    @ObservationIgnored private var syncNext = Set<String>()
     @ObservationIgnored private var isActive = false
     @ObservationIgnored private var code: String?
     @ObservationIgnored private var isJoining = false
@@ -66,6 +69,9 @@ final class WatchModel {
 
     func isAdmitted(_ broker: PairedBroker) -> Bool { broker.decodedRoster?.approver(center?.keys.id ?? "") != nil }
 
+    /// Some JetKVM takes this Watch's answers, as far as it knows.
+    var answersSomewhere: Bool { center?.brokers.contains { isAdmitted($0) && trouble[$0.id] != .removed } == true }
+
     /// A request, open or ended.
     func find(_ id: String) -> OpenRequest? { center.flatMap { c in (c.requests + c.history).first { $0.id == id } } }
 
@@ -79,9 +85,15 @@ final class WatchModel {
     }
 
     private func refresh(_ b: PairedBroker, sync: Bool) async {
-        guard let center, let transport, let relay = RelayTransport.relay(for: b), refreshing.insert(b.id).inserted else { return }
+        guard let center, let transport else { return }
+        guard let relay = RelayTransport.relay(for: b) else {
+            trouble[b.id] = .noRelay
+            return
+        }
+        if sync { syncNext.insert(b.id) } // the one under way may be past its sync
+        guard refreshing.insert(b.id).inserted else { return }
         defer { refreshing.remove(b.id) }
-        if sync {
+        if syncNext.remove(b.id) != nil {
             transport.forgetLastSend()
             center.sync(b.id)
             _ = await transport.result(of: transport.lastSend)
@@ -92,8 +104,8 @@ final class WatchModel {
             outboxAck[b.id] = last
             trouble[b.id] = nil
         } catch {
-            // Refused before an owner admitted it: still waiting.
-            trouble[b.id] = !Self.isRefusal(error) ? .unreachable : isAdmitted(b) ? .removed : nil
+            // Before an owner admitted it, it only waits.
+            trouble[b.id] = !isAdmitted(b) ? nil : Self.isRefusal(error) ? .removed : .unreachable
         }
         center.expire()
         WatchDelegate.registerCategories()
@@ -111,12 +123,15 @@ final class WatchModel {
         refresh(sync: true)
         var round = 0
         while !Task.isCancelled {
-            try? await Task.sleep(for: .seconds(2))
+            guard (try? await Task.sleep(for: .seconds(2))) != nil else { return }
             round += 1
             center?.expire()
             // The roster that admits this Watch is sent once: ask again
             // every 8 s while it's missing.
-            for b in center?.brokers ?? [] { Task { await refresh(b, sync: round % 4 == 0 && !isAdmitted(b)) } }
+            for b in center?.brokers ?? [] {
+                let sync = round % 4 == 0 && !isAdmitted(b)
+                Task { await refresh(b, sync: sync) }
+            }
         }
     }
 
@@ -149,12 +164,16 @@ final class WatchModel {
         await answer(r) { center in
             guard let presence = try await self.presence("Approve") else { return }
             guard self.isWaiting(r.id) else { return } // it may have ended meanwhile
+            self.transport?.forgetLastSend()
             try center.approve(r, grant: false, secret: nil, presence: presence)
         }
     }
 
     func deny(_ r: OpenRequest) async {
-        await answer(r) { try $0.deny(r) }
+        await answer(r) { center in
+            self.transport?.forgetLastSend()
+            try center.deny(r)
+        }
     }
 
     /// Sends an answer and waits for what the JetKVM makes of it: the relay
@@ -202,6 +221,7 @@ final class WatchModel {
     private func take(_ code: String) {
         guard UserDefaults.standard.string(forKey: Self.lastCodeKey) != code else { return }
         self.code = code
+        pairingDeclined = false
         if isActive { Task { await join() } }
     }
 
@@ -209,9 +229,12 @@ final class WatchModel {
     /// Mac. Only with the app open, since signing may ask for the passcode.
     /// A code that didn't get to the relay is tried again next time.
     private func join() async {
-        guard let code, let center, !isJoining else { return }
+        guard let code, let center, !isJoining, !pairingDeclined else { return }
         isJoining = true
-        defer { isJoining = false }
+        defer {
+            isJoining = false
+            if let next = self.code, next != code { Task { await join() } } // a newer one came meanwhile
+        }
         pairingError = nil
         func done() {
             UserDefaults.standard.set(code, forKey: Self.lastCodeKey)
@@ -221,10 +244,12 @@ final class WatchModel {
         let id = invite.broker.id, relay = RelayHTTP(base: url, brokerID: id)
         do {
             // A removed Watch never gets the roster without it: the relay knows.
+            var isApprover = false
             if let known = center.broker(id), isAdmitted(known) {
                 do {
                     _ = try await relay.outbox(approver: center.keys.id, transport: center.keys.transport, ack: outboxAck[id] ?? 0)
-                    return done() // it is an approver already
+                    if known.relay == invite.relay { return done() }
+                    isApprover = true // at a new relay: the roster comes from there
                 } catch where Self.isRefusal(error) {}
             }
             guard let presence = try await presence("Pair with \(invite.name)") else { return }
@@ -232,18 +257,29 @@ final class WatchModel {
             trouble[id] = nil
             outboxAck[id] = nil
             let box = try center.join(invite, presence: presence)
+            if isApprover {
+                done()
+                return refresh(sync: true)
+            }
             try await relay.enroll(box: box, pairing: Pairing.hash(invite.token.data))
             done()
             _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
         } catch {
             if let b = center.broker(id), !isAdmitted(b) { center.remove(brokerID: id) }
-            if error is URLError || error is LAError {
-                pairingError = "\(error is LAError ? "Not confirmed" : "The relay couldn't be reached"). Open BlitzKVM again to retry."
+            if error is LAError {
+                pairingDeclined = true
+            } else if error is URLError {
+                pairingError = "The relay couldn't be reached. Open BlitzKVM again to retry."
             } else {
                 done()
                 pairingError = "Pairing failed. Show a new code on your Mac and scan it with your iPhone."
             }
         }
+    }
+
+    func retryPairing() {
+        pairingDeclined = false
+        Task { await join() }
     }
 
     /// Forgets a JetKVM here; an owner removes the Watch on the Mac.

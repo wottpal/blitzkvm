@@ -15,7 +15,13 @@ struct RequestsView: View {
         @Bindable var model = model
         NavigationStack(path: $model.path) {
             Group {
-                if center.brokers.isEmpty {
+                if model.pairingDeclined, waiting.isEmpty {
+                    ContentUnavailableView {
+                        Label("Pairing Not Confirmed", systemImage: "lock")
+                    } actions: {
+                        Button("Try Again") { model.retryPairing() }
+                    }
+                } else if center.brokers.isEmpty {
                     empty("Not Paired", "applewatch.radiowaves.left.and.right",
                           model.pairingError ?? "On your iPhone, open BlitzKVM › Settings › Paired JetKVMs and choose Add Apple Watch.")
                 } else if waiting.isEmpty, quiet.isEmpty, model.pairingError == nil {
@@ -30,6 +36,7 @@ struct RequestsView: View {
                             switch model.trouble[b.id] {
                             case .removed: problem("This Watch is no longer an approver of \(b.name). Pair it again, or remove \(b.name) in Settings.")
                             case .unreachable: problem("The relay of \(b.name) can't be reached. Its requests don't show here.")
+                            case .noRelay: problem("\(b.name) has no relay any more. Its requests don't show here.")
                             case nil: joining(b)
                             }
                         }
@@ -210,14 +217,15 @@ struct ReviewView: View {
         default: ("Withdrawn", "clock.badge.xmark", .secondary)
         }
         let bad = ["failed", "unconfirmed"].contains(r.state)
+        let ended = !center.requests.contains { $0.id == id }
         return VStack(spacing: 8) {
             Image(systemName: symbol).font(.system(size: 52)).foregroundStyle(tint).contentTransition(.symbolEffect(.replace))
             Text(title).font(.headline).multilineTextAlignment(.center)
-            if bad, let note = r.note { Text(note).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center) }
+            if let note = r.note, !note.isEmpty, bad || ended { Text(note).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center) }
         }
         // Makes room for the next request, once nothing follows any more.
-        .task(id: r.state) {
-            guard r.state != "pending", !(r.state == "approved" && Kind.isTyping(r.ask.kind)) else { return }
+        .task(id: ended) {
+            guard ended else { return }
             try? await Task.sleep(for: .seconds(bad ? 5 : 1.8))
             if !Task.isCancelled { dismiss() }
         }
