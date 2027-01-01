@@ -334,9 +334,12 @@ final class DaemonMatrixTests: DaemonCase {
     /// Secure Keyboard Entry): nothing can be typed into it, nothing is
     /// asked, and the log says why.
     func testDialogWhileAnotherAppHasSecureInput() throws {
+        // Before the dialog shows: a poll in between would log "with nobody",
+        // and the line comes once a minute.
+        setConsole(ConsoleState(uid: getuid(), secureInputPID: 5002))
+        settle()
         let agent = try typingAgent(AgentFacts(windows: [dialog]))
         defer { agent.close() }
-        setConsole(ConsoleState(uid: getuid(), secureInputPID: 5002))
         waitLog("securityagent: dialog window 900 (pid 6100) 420×260 at 542,320 is up, but secure input is with pid 5002 (com.1password.op), not with a SecurityAgent: not asking")
         setConsole(ConsoleState(uid: getuid()))
         settle() // a poll that still holds the old console would take the next minute's line
