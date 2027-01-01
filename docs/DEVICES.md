@@ -11,7 +11,8 @@ The plan is to run our own firmware on every device, so the app speaks one proto
 firmware gets installed and in what its hardware can do:
 
 - **What it is:** firmware reports its model (`sku`) in `/device/status` before login and in `getLocalVersion` after.
-  `DeviceModel.reporting(sku:)` (`macos/Sources/JetKVMCore/DeviceModel.swift`) finds the entry in the registry. A
+  The app reads only the second so far, when it checks the firmware: `DeviceModel.reporting(sku:)`
+  (`macos/Sources/JetKVMCore/DeviceModel.swift`) finds the entry in the registry. A
   missing `sku` in an answer means a JetKVM: firmware before 0.5.11 doesn't report one, and ran nowhere else. A check
   that fails says nothing, and nothing gets installed.
 - **What it can do:** `getFirmwareFeatures`, on any model. Never derive a feature from the model.
@@ -25,11 +26,12 @@ firmware gets installed and in what its hardware can do:
 ## Adding a model
 
 1. Port the firmware with an SKU and a unique device ID of its own (PORTING.md).
-2. Add a `DeviceModel` to `DeviceModel.all`: name, its SKUs, `uname -m` and firmware paths.
+2. Add a `DeviceModel` to `DeviceModel.all`: id, name, its SKUs, `uname -m` and firmware paths.
 3. Pin its builds in `Firmware.json`. `testFirmwareManifest` fails until file names are unique per build
    (`FirmwareBuild.fileName` and `id` come from the tag alone, also in `macos/scripts/bundle-firmware.sh`), and
    `FORK_BINARY` names a single binary, so both need the model or processor added.
-4. Work through the list below, then test with `emulator-serve --sku <sku>` and on the device.
+4. Work through the list below, then test with `go run ./test/emulator-serve serve --sku <sku>` and, with the owner's
+   go-ahead, on the device. Only then may README.md and the guide call it supported.
 
 ## What still knows only the JetKVM
 
@@ -38,7 +40,7 @@ Left alone on purpose: each needs a second device's real values.
 | Part | Where | What another device needs |
 |---|---|---|
 | Finding devices | Addresses are typed in; `AddressProbe` (`DeviceLibrary.swift`) asks `/device` and `/device/status` | Our firmware answers the same way anywhere. For a device on its stock firmware: a check of its own, by several signs together, before any password is sent, with an attack test |
-| First login | `pkg/client/client.go` logs in on any 401 while no device ID is pinned | The same: another vendor's device must not get a JetKVM's password |
+| First login | `pkg/client/client.go` logs in on any 401 while no device ID is pinned. With one pinned, `/device/status` must answer like a JetKVM's first | The same check before the first login: another vendor's device must not get a JetKVM's password |
 | Showing the model | Nowhere, since there is one | A saved optional `sku` string, and the model's name before the last use on the card (`DevicesWindow.swift`) and in the Device Settings header, only when the library has more than one model |
 | Display modes | `RemoteDisplay.swift`: timings, limits and size steps measured on the JetKVM's HDMI bridge and encoder | Its own limits and timings, measured. The EDID editing works anywhere |
 | Capture buffers | `captureMaxBytes` from the firmware, else `RemoteDisplay.defaultCaptureMaxBytes` | Its firmware reports its own |

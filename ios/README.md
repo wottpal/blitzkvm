@@ -1,147 +1,287 @@
 # BlitzKVM for iPhone
 
-Shows and controls the computers behind your JetKVMs, and approves what they ask for. How to use it is in the
-[guide](../docs/GUIDE.md#on-the-iphone); this is for those who build it.
+Shows and controls the computers behind your JetKVMs, and approves what they ask for. How to use it is in the [guide](../docs/GUIDE.md#on-the-iphone); this is for those who build it.
 
-- **Remote control** connects straight to the JetKVM, in the local network or over a VPN, with the same Go engine
-  as the Mac app. The engine runs inside the app (`cmd/blitzkvm-mobile`, a C library) and speaks the same frames,
-  over a socket pair.
-- **Approvals** ([`approval/PROTOCOL.md`](../approval/PROTOCOL.md)): when something on a remote Mac needs your
-  approval (sudo, a 1Password CLI access prompt, a macOS password dialog, the lock screen, an agent's
-  `blitzkvm-remote confirm`), the JetKVM's broker sends a request, and the iPhone shows a notification. Open it,
-  check what is asked, where, by which process chain, and that the two-digit code matches the one on the remote
-  computer, then approve with Face ID or deny. When the request needs a password (the remote Mac's own, or the
-  1Password account password), the approval can carry one stored on the iPhone, sealed to that one request.
+- **Remote control** connects straight to the JetKVM, in the local network or over a VPN, with the same Go engine as the Mac app. The engine runs inside the app (`cmd/blitzkvm-mobile`, a C library) and speaks the same frames, over a socket pair.
+- **Approvals** ([`approval/PROTOCOL.md`](../approval/PROTOCOL.md)) go only through the relay ([`relay/`](../relay/README.md)). Everything the iPhone sends and receives there is a sealed box in a request signed with its own keys: the relay sees neither the request nor a password.
 
-Approvals go only through the relay (`relay/`, a Cloudflare Worker). Everything the iPhone sends and receives there
-is a sealed box (HPKE) in a request signed with its own keys; the relay sees neither the request nor a password.
+## Rules
+
+The [repository's rules](../README.md#rules-for-contributors-and-agents) apply. On top of them, for this app:
+
+1. **`project.yml` is the source of the Xcode project.** To change targets, files, settings, entitlements or Info.plist keys, edit `project.yml`, run `xcodegen` in `ios/` and commit both. Don't edit `BlitzKVM.xcodeproj`, the `Info.plist` files or the `.entitlements` files by hand or in Xcode's editors: the next `xcodegen` overwrites them. (Each run also changes a random ID on two `ApprovalKit` lines of `project.pbxproj`; that alone is nothing to commit.)
+2. **Some files are the Mac app's.** The decoder, renderer, audio player, engine client and all of `JetKVMCore` are compiled from `macos/Sources` (`project.yml` lists them). Change them for both apps and run both apps' tests.
+3. **`SessionLayout` decides from the space there is,** the fold (`reservedRegions(kind: .division)`) and the keyboard, never from the device's model. Add a pose there, with a test.
+4. **Nothing goes to TestFlight or the App Store without the owner.** That includes any upload to Apple.
+5. **The signing team stays in `Config/Local.xcconfig`,** which is gitignored. Xcode's Signing & Capabilities editor writes it into the project instead: don't use it.
 
 ## Requirements
 
-- Xcode 27.1 or later (the iOS 27.1 SDK knows the iPhone Duo's fold; Swift 6 toolchain, the code builds in the
-  Swift 5 language mode), iOS 18 or later on the iPhone. Face ID or Touch ID and a passcode on the device.
+- Xcode 27.1 or later: the iOS 27.1 SDK knows the iPhone Duo's fold. The code builds in the Swift 5 language mode.
 - Go: a build phase (`scripts/build-engine.sh`) builds the engine. Any recent `go` downloads the version `go.mod` pins.
-- [XcodeGen](https://github.com/yonaskolb/XcodeGen) only to regenerate the project (`brew install xcodegen`).
-- For approvals: a JetKVM with the BlitzKVM firmware's broker, a relay, and a Mac that owns the broker (BlitzKVM for
-  macOS). Remote control needs only a JetKVM.
+- [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`), only to change the project.
+- An iPhone with iOS 18 or later, with Face ID or Touch ID and a passcode for approvals. The [simulator](#simulator) does for most work.
+- To control a computer: a JetKVM or the emulator. For approvals: a JetKVM with the BlitzKVM firmware, a relay, and a Mac with BlitzKVM that owns the JetKVM's approvals.
+
+## Build and sign
+
+Run all commands from the repository root. The simulator, the tests and an unsigned build need no team:
+
+```sh
+# what CI builds: the app and the notification extension for iPhone, unsigned
+xcodebuild build -project ios/BlitzKVM.xcodeproj -scheme BlitzKVM -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO
+```
+
+To sign, name your team once:
+
+```sh
+cp ios/Config/Local.xcconfig.example ios/Config/Local.xcconfig
+# then set DEVELOPMENT_TEAM in it (Xcode › Settings › Accounts, or developer.apple.com › Membership)
+```
+
+Signing is automatic. The first signed build registers these with the team:
+
+- the App IDs `com.fmdlabs.blitzkvm` and `com.fmdlabs.blitzkvm.notifications`;
+- Push Notifications and Time Sensitive Notifications;
+- the App Group `group.com.fmdlabs.blitzkvm`, which holds the paired JetKVMs and their rosters;
+- the keychain group `<team>.com.fmdlabs.blitzkvm.shared`, which holds the approver's keys. The extension reads the seal key from it. Info.plist repeats the group as `BKKeychainAccessGroup`; a build without a team uses the default group.
+
+### Unit tests
+
+```sh
+xcodebuild test -project ios/BlitzKVM.xcodeproj -scheme BlitzKVM -destination 'platform=iOS Simulator,name=iPhone Duo'
+swift test --package-path apple/RemoteControlKit   # gestures, zoom, layout, typing: seconds, no simulator
+swift test --package-path apple/ApprovalKit        # the protocol, and how requests read
+```
+
+CI uses `name=iPhone Duo,OS=27.1` ([`ci.yml`](../.github/workflows/ci.yml)). Without `OS=`, Xcode takes the newest runtime, and the named simulator has to exist there. `xcodebuild -showdestinations -project ios/BlitzKVM.xcodeproj -scheme BlitzKVM` lists yours; any iPhone will do.
+
+## Simulator
+
+**Remote control.** Start the emulator, then build, install and launch the app:
+
+```sh
+go run ./test/emulator-serve serve --log-inputs     # its own terminal; http://127.0.0.1:8080, no password
+
+xcodebuild build -project ios/BlitzKVM.xcodeproj -scheme BlitzKVM -destination 'generic/platform=iOS Simulator' -derivedDataPath ios/build/sim
+xcrun simctl boot 'iPhone Duo'                      # fails if it already runs; `open -a DeviceHub` shows it
+xcrun simctl install booted ios/build/sim/Build/Products/Debug-iphonesimulator/BlitzKVM.app
+xcrun simctl launch booted com.fmdlabs.blitzkvm -h264 YES
+```
+
+`booted` picks any running simulator: with more than one, name it or use its ID. In the app, choose Add Computer › Enter Address and enter `127.0.0.1:8080`. Clicks and keys then show up in the emulator's terminal.
+
+- `-h264 YES` (Debug builds only) is needed because the emulator's live picture is H.264. With an H.265 clip (`--replay-h265`) leave it out.
+- In Xcode, such arguments go to Product › Scheme › Edit Scheme › Run › Arguments. The scheme is shared and generated, so don't commit them.
+- A Debug build compares pictures slowly and falls behind at high resolutions. Judge speed with a Release build.
+
+**Approvals.** The simulator can't create Secure Enclave keys, so the app uses software keys there (Settings shows "Development Keys") and asks for Face ID only if it is enrolled. `-demo` (Debug builds only) shows a paired JetKVM with five open requests and an answered one, in memory and without a network:
+
+| Argument | Shows |
+|---|---|
+| `-demo-screen requests` or `settings` | that tab first |
+| `-demo-open 0` to `5` | a request: sudo, password dialog, 1Password, confirm, unlock, answered |
+
+## Install a development build on an iPhone
+
+What has been tried: the build commands without signing, and the syntax of every `devicectl` command (Xcode 27.3). The signed build, the installation and what follows it weren't run for this runbook. Correct it where your iPhone behaves differently.
+
+### 1. Prepare once
+
+1. Set the team in `ios/Config/Local.xcconfig` ([Build and sign](#build-and-sign)).
+2. Sign in to Xcode with an Apple Account of that team (Xcode › Settings › Accounts). The command line uses this account too.
+3. Connect the iPhone by cable, unlock it, tap **Trust** and enter its passcode.
+4. Turn on Developer Mode: Settings › Privacy & Security › Developer Mode, restart, then confirm after the restart. The switch appears only once the iPhone has started pairing with a Mac.
+
+### 2a. In Xcode
+
+Open `ios/BlitzKVM.xcodeproj`, choose the scheme BlitzKVM and your iPhone as the destination, and press Run (⌘R). Xcode registers the iPhone with the team, builds Debug, installs and launches.
+
+### 2b. On the command line
+
+Agents: ask the owner before you install on their iPhone.
+
+```sh
+# real iPhones only: the plain list has simulators too, often with the same model names
+xcrun devicectl list devices --filter "Fidelity = 'physical'"
+IPHONE='<Identifier from that list>'
+
+xcodebuild build -project ios/BlitzKVM.xcodeproj -scheme BlitzKVM -configuration Debug \
+  -destination "platform=iOS,id=$IPHONE" -derivedDataPath ios/build/device \
+  -allowProvisioningUpdates -allowProvisioningDeviceRegistration
+
+xcrun devicectl device install app --device "$IPHONE" ios/build/device/Build/Products/Debug-iphoneos/BlitzKVM.app
+xcrun devicectl device process launch --device "$IPHONE" --terminate-existing com.fmdlabs.blitzkvm
+```
+
+- `-allowProvisioningUpdates` lets `xcodebuild` create App IDs, certificates and profiles in the team's account. `-allowProvisioningDeviceRegistration` adds the iPhone to it, which uses one of the team's yearly device slots. Once the iPhone is registered, leave that one out.
+- Keep the iPhone unlocked for installing and launching.
+- App arguments go after `--`: `… launch --device "$IPHONE" --terminate-existing com.fmdlabs.blitzkvm -- -demo`.
+
+On the first launch, allow Local Network when the app asks: without it the app reaches no JetKVM in the local network.
+
+**Over Wi-Fi:** once paired by cable, the iPhone should take the same commands without it, with both on the same network and the iPhone unlocked. If the list says `unavailable`, connect the cable.
+
+### Debug or Release
+
+Use **Debug**, unless you want to judge speed. For Release, build with `-configuration Release` and install from `Release-iphoneos`.
+
+Push notifications don't work in a Release build installed this way. An iPhone's push token belongs to one of Apple's two push services, and the signature decides which. The app tells the relay which one to use, but goes by the build configuration (`ApproverSession.apnsEnvironment`):
+
+| Build | Signature | Token is for | App tells the relay | Push |
+|---|---|---|---|---|
+| Debug | development | sandbox | `sandbox` | works |
+| Release | development | sandbox | `production` | fails: Apple answers `BadDeviceToken`, the relay drops the token |
+| Release | TestFlight or App Store | production | `production` | should work, never tried |
+
+Settings › Push still says "Registered" in the failing case. Requests then show only while the app is open. Launching a Debug build registers the token correctly again.
+
+### Update, expiry, removal
+
+- **Update:** install over the old build. The same team and bundle ID keep the saved computers, their passwords, the approval keys and the pairings. Debug and Release builds replace each other.
+- **Expiry:** a development profile lasts a year with a paid team and 7 days with a free one. After that the app no longer opens; build and install again, and the data is still there.
+- **Removal:** deleting the app removes the saved computers and the pairings, so you add and pair again. iOS may keep its keychain items, passwords and keys included. To leave nothing behind, first remove the computers and use Settings › Reset Keys… in the app, which also takes this iPhone's push token off the relay, and have an owner remove the iPhone from the approvers on their Mac.
+
+### Logs
+
+```sh
+xcrun devicectl device copy from --device "$IPHONE" --domain-type appDataContainer --domain-identifier com.fmdlabs.blitzkvm \
+  --source Library/Logs/BlitzKVM/app.log --destination /tmp/blitzkvm-iphone.log
+```
+
+`app.log` has the app's own lines: connections and failed saves. The engine's errors aren't in it. They go to stderr, which you see in Xcode's console, or by launching with `--console` (it stays attached until the app ends). Logs contain your devices' addresses: don't paste them into an issue as they are.
+
+### Without the FMD Labs team
+
+Bundle IDs and App Groups belong to one team, so another team needs its own. Change these, run `xcodegen`, and keep the changes out of your commits:
+
+- in `project.yml`: `PRODUCT_BUNDLE_IDENTIFIER` of the app and the extension (the extension's must start with the app's), the App Group in both targets, and the keychain group in both targets' entitlements and `BKKeychainAccessGroup`;
+- in `Shared/AppConfig.swift`: `appGroup`, the same as in `project.yml`;
+- in `Config/Local.xcconfig`: your team.
+
+Use your bundle ID in the commands above. Remote control works as before. Approvals work while the app is open, but pushes from FMD Labs' relay can't reach your app: that takes [your own relay](../relay/README.md#deploy) with your team's push key and your bundle ID as `APNS_TOPIC`.
+
+A free Apple Account can't sign Push Notifications or Time Sensitive Notifications ([Apple's table](https://developer.apple.com/help/account/reference/supported-capabilities-ios/)): also remove `aps-environment` and `com.apple.developer.usernotifications.time-sensitive` from `project.yml`.
+
+### When it fails
+
+| Message | Do |
+|---|---|
+| `Signing for "BlitzKVM" requires a development team` | Create `Local.xcconfig` with the team |
+| `error: Go isn't installed` | `brew install go` |
+| `No profiles for 'com.fmdlabs.blitzkvm' were found`, `No Accounts` | Sign in to Xcode, and build with `-allowProvisioningUpdates` |
+| The bundle ID isn't available or can't be registered | Your team isn't the one that owns it: see [above](#without-the-fmd-labs-team) |
+| `errSecInternalComponent` from `codesign` | The login keychain is locked, usual over SSH: build in a session on the Mac itself, and allow `codesign` to use the key |
+| `The specified device was not found` | Use the Identifier from the filtered list |
+| Device `unavailable`, or Developer Mode is off | Cable, unlock, Developer Mode |
+| The app can't be installed or verified | The profile lacks this iPhone: build again with both `-allowProvisioning…` options |
+| The app can't be launched, the device is locked | Unlock the iPhone and launch again |
+| "Untrusted Developer" on the iPhone | Settings › General › VPN & Device Management, trust the account |
+
+## TestFlight and App Store
+
+The app isn't released, and releasing it needs the owner. This is what the project has today and what a first TestFlight build still takes.
+
+**In place**
+
+- Version 0.1.0, build 1 (`MARKETING_VERSION`, `CURRENT_PROJECT_VERSION` in `Config/Base.xcconfig`; the extension takes the same).
+- The scheme archives Release, with symbols. An unsigned archive builds.
+- `aps-environment` is `development` in `project.yml`. That is right: automatic signing for the App Store uses `production`.
+- Release builds register with the relay as `production`, and the relay then uses Apple's production push service ([`relay/src/apns.ts`](../relay/src/apns.ts)).
+- App icon, usage texts for the camera, Face ID and the local network, and a privacy manifest for the app and the extension.
+
+**To do before the first upload**
+
+- [ ] **App Store Connect:** a record for `com.fmdlabs.blitzkvm`, and a distribution certificate the team can use.
+- [ ] **Privacy manifest:** it declares only `UserDefaults`. The app also uses `systemUptime`, and the engine's Go runtime brings in `mach_absolute_time`, `stat` and `fstat`. Apple wants [a reason for each](https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api) and refuses uploads without one.
+- [ ] **Export compliance:** the app encrypts with more than iOS's own code (the engine's TLS and DTLS-SRTP come from Go modules), and `ITSAppUsesNonExemptEncryption` isn't set, so App Store Connect asks with every upload. The owner decides the answer. Apple [asks for a French declaration](https://developer.apple.com/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption/) if an app with such encryption is sold in France.
+- [ ] **Licenses:** the app has no licenses screen, though it contains AMD's FSR 1 and the engine's Go modules, whose licenses ask for their notices. The Mac app's list (`macos/scripts/licenses.sh`) covers Sparkle and the firmware too, so it can't be used as it is.
+- [ ] **Push key:** check that the relay's APNs key covers production. Apple lets a key be limited to one environment.
+- [ ] **Build number:** raise `CURRENT_PROJECT_VERSION` for every further upload.
+
+**To do before external testers or the App Store**
+
+- [ ] **`NSAllowsArbitraryLoads`** is on, because JetKVMs answer over plain http at any address. App Review asks for a justification.
+- [ ] **A way to review it:** reviewers have no JetKVM, and `-demo` isn't in Release builds.
+- [ ] Privacy policy, App Privacy answers, screenshots and description.
+
+**Optional:** the [notification filtering entitlement](#withdrawn-requests). Without it the app works, with one more quiet note.
+
+**Archive and export.** Only the archive was tried, and only unsigned. Save this as `ios/build/ExportOptions.plist`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>method</key><string>app-store-connect</string>
+	<key>destination</key><string>export</string>
+	<key>signingStyle</key><string>automatic</string>
+	<key>manageAppVersionAndBuildNumber</key><false/>
+</dict>
+</plist>
+```
+
+```sh
+xcodebuild archive -project ios/BlitzKVM.xcodeproj -scheme BlitzKVM -destination 'generic/platform=iOS' \
+  -archivePath ios/build/BlitzKVM.xcarchive -allowProvisioningUpdates
+xcodebuild -exportArchive -archivePath ios/build/BlitzKVM.xcarchive -exportPath ios/build/export \
+  -exportOptionsPlist ios/build/ExportOptions.plist -allowProvisioningUpdates
+
+# the exported app should say production
+unzip -q -o ios/build/export/BlitzKVM.ipa -d ios/build/export/ipa
+codesign -d --entitlements - ios/build/export/ipa/Payload/BlitzKVM.app
+```
+
+`export` leaves the `.ipa` on this Mac. **`upload` instead sends the build to Apple: only the owner does that,** here or with Distribute App in Xcode's Organizer. Then test a push on a TestFlight build: it is the first one to use the production service.
+
+## Push notifications
+
+The relay sends them; the app holds no secret. The relay needs the APNs key of the team that signs the app ([relay › Deploy](../relay/README.md#deploy)). Without it the relay queues boxes but pushes nothing, and the app sees requests only while it is open.
+
+The app registers its token with a JetKVM's relay once that JetKVM has admitted it, and again at each launch. Which push service it names is explained under [Debug or Release](#debug-or-release).
+
+A push is a Time Sensitive alert (category `APPROVAL`) with `{"bka":{"b":<broker>,"x":<box>}}`. The extension opens the box with the seal key, checks the request against the roster the app saved in the App Group, and shows "<computer>: <title>" and "Code <code> · <kind>". If anything doesn't check out, the relay's generic text stays. **Deny** works from the notification, after unlocking: the transport key signs it. Approving always happens in the app, because Face ID can't run in an extension.
+
+When a request ends, the broker sends a quiet push. The extension removes the request's earlier notifications and shows how it ended ("Approved on …", "Expired"). If the action fails later or the computer disconnects, another quiet push corrects that (firmware 0.5.11-fork.2 or later).
+
+### Withdrawn requests
+
+A request that was answered or closed on the computer needs no note. An extension can drop a push only with the entitlement `com.apple.developer.usernotifications.filtering`, which Apple grants per team: the Account Holder submits [the request form](https://developer.apple.com/contact/request/notification-service). The project doesn't have it, so the app shows "Withdrawn: …". Once Apple grants it, do both in `project.yml` and run `xcodegen`:
+
+1. Add `com.apple.developer.usernotifications.filtering: true` to the NotificationService target's entitlements.
+2. Set `BKFiltersNotifications: true` in its Info.plist properties.
+
+A disconnect stays visible either way.
+
+## Pairing
+
+1. On a Mac that owns the JetKVM, BlitzKVM shows a pairing code (Settings › Approvals › Pair iPhone…), valid for 5 minutes.
+2. On the iPhone: Requests › Pair JetKVM, or Settings › Paired JetKVMs › +. Scan or paste the code; opening a `blitzkvm-pair:` link (the Camera app) leads to the same sheet. Check the JetKVM's name, name this iPhone, and Pair.
+3. The app enrolls through the relay, asks to send notifications, and waits. The owner's Mac shows the iPhone's name and admits it by signing a new roster, which arrives in the iPhone's outbox. The iPhone accepts its first roster only from the owner whose code it scanned.
+4. The app registers its push token with the relay.
+
+A JetKVM without a relay can't be paired with an iPhone; the app says so. Removing a JetKVM in the app forgets it and the passwords of its computers here, and takes this iPhone's push tokens off its relay. The iPhone stays an approver until an owner removes it on their Mac.
+
+## Approving
+
+One Face ID per approval: the app evaluates an `LAContext`, then uses it for the Secure Enclave's presence key, which signs the approval, and for the vault key when a password goes with it. Both keys need the Face ID enrolled now (`.biometryCurrentSet`). Enrolling another face ends them: Settings › Reset Keys…, then pair again.
+
+Passwords are stored per computer and kind (Mac, 1Password) in `SecretVault`, after a Face ID, in Settings or when a request first asks for one. "Approve for 10 minutes" appears only when the request allows it.
+
+The app asks the relay on launch, on returning to the foreground and on a notification tap, and while it is open: every 3 seconds with a request open, every 4 over a session, every 10 in the request list.
 
 ## Layout
 
 | Path | What it is |
 |---|---|
-| `project.yml` | XcodeGen spec; `BlitzKVM.xcodeproj` is generated from it (both are committed) |
-| `Config/` | `Base.xcconfig` (shared settings), `Local.xcconfig.example` (the signing team, copied to the gitignored `Local.xcconfig`) |
-| `BlitzKVM/` | The app: `App/` (entry point, app delegate), `Model/` (session, relay transport, pairing, notifications), `Views/` (SwiftUI; `Views/Review/` the request review, which reads ApprovalKit's `ApprovalSummary`, as the Mac does) |
-| `BlitzKVM/Remote/` | Remote control: `RemoteSession` (one session, from the tap to the last frame), `RemotePointer` and `RemoteKeyboard` (what fingers and keys mean for the remote), `StageView` (the picture and raw touches), `KeyCapture` (iOS's keyboard, dictation, a connected keyboard), `SessionView` and its parts, `Computers` and `Login` (saved computers, their passwords) |
+| `project.yml` | XcodeGen spec of `BlitzKVM.xcodeproj` |
+| `Config/` | `Base.xcconfig` (shared settings, version), `Local.xcconfig.example` (the signing team) |
+| `BlitzKVM/` | The app: `App/` (entry point, app delegate), `Model/` (approver session, relay transport, pairing, notifications, demo), `Views/` (SwiftUI; `Views/Review/` is the request's review) |
+| `BlitzKVM/Remote/` | Remote control: `RemoteSession` (one session, from the tap to the last frame), `RemotePointer` and `RemoteKeyboard` (what fingers and keys mean), `StageView` (the picture and raw touches), `KeyCapture` (iOS's keyboard, dictation, a connected keyboard), `SessionView` and its parts, `Computers` and `Login` (saved computers, their passwords) |
 | `Engine/`, `scripts/` | The engine's C header and its build |
-| `NotificationService/` | The Notification Service Extension: turns the relay's generic alert into the request's text |
-| `Shared/` | Compiled into both: identifiers, push parsing and the notification text |
-| `BlitzKVMTests/` | Unit tests (what pointer, keyboard and saved computers do, with the attacks on stored passwords; notification text, pairing codes, the session without the network; how requests read is tested in ApprovalKit) |
-
-The protocol itself (keys, rosters, requests, decisions, boxes, the relay's HTTP endpoints) is
-[`apple/ApprovalKit`](../apple/ApprovalKit), a local Swift package both targets link. Gestures, zoom, layout and typing
-tables are [`apple/RemoteControlKit`](../apple/RemoteControlKit), whose tests need no simulator. The decoder, the
-renderer, the audio player, the engine client and `JetKVMCore` are the Mac app's files (`project.yml` lists them):
-change them for both.
-
-`SessionLayout` decides where everything goes from the space there is, the fold (`reservedRegions(kind: .division)`)
-and the keyboard, never from the device's model. Add a pose there, with a test.
-
-## Build and sign
-
-Signing is automatic. The team is not in the repository:
-
-```sh
-cp ios/Config/Local.xcconfig.example ios/Config/Local.xcconfig
-# set DEVELOPMENT_TEAM to the FMD Labs team ID
-open ios/BlitzKVM.xcodeproj
-```
-
-With the team set, Xcode registers the App IDs `com.fmdlabs.blitzkvm` and `com.fmdlabs.blitzkvm.notifications` and
-their capabilities on first build: Push Notifications (`aps-environment` development; an App Store or TestFlight
-export switches it to production), App Groups (`group.com.fmdlabs.blitzkvm`, which holds the paired JetKVMs and
-their rosters), Time Sensitive Notifications, and the keychain group `<team>.com.fmdlabs.blitzkvm.shared` (the
-approver's keys; the extension reads the seal key from it). The app's Info.plist carries the same group as
-`BKKeychainAccessGroup`; builds without a team fall back to the default keychain group.
-
-From the command line (from the repository root):
-
-```sh
-# a device build without signing
-xcodebuild build -project ios/BlitzKVM.xcodeproj -scheme BlitzKVM -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO
-# the unit tests
-xcodebuild test -project ios/BlitzKVM.xcodeproj -scheme BlitzKVM -destination 'platform=iOS Simulator,name=iPhone 17'
-```
-
-A destination without `OS=` means the newest runtime (`OS:latest`), so `name=iPhone 17` needs an iPhone 17
-simulator on that runtime; `-showdestinations` lists what's there, or name another one (`,OS=18.4`).
-
-After changing targets, files, settings, entitlements or Info.plist keys, edit `project.yml` and run `xcodegen` in
-`ios/`; don't edit the generated project or plists by hand.
-
-## Push notifications
-
-The relay sends them; the app holds no secret. The relay needs the APNs key (`.p8`) of the team that signs the
-app, as the Worker secrets `APNS_KEY`, `APNS_KEY_ID` and `APNS_TEAM_ID` (and `APNS_TOPIC`, default
-`com.fmdlabs.blitzkvm`): see `relay/wrangler.jsonc`. Without them the relay queues boxes but pushes nothing, and
-the app only sees requests while it is open.
-
-The app registers its APNs token with each JetKVM's relay once that JetKVM admitted it (the relay refuses others):
-as `sandbox` in Debug builds and `production` in Release builds. A Release build run from Xcode with a development
-profile gets a sandbox token, so use Debug for local testing.
-
-A push is an alert (Time Sensitive, category `APPROVAL`) with `{"bka":{"b":<broker>,"x":<box>}}`. The extension
-opens the box with the seal key, checks the request against the roster the app saved in the App Group, and shows
-"<computer>: <title>" and "Code <code> · <kind>"; anything that doesn't check out keeps the relay's generic text.
-**Deny** works from the notification (the transport key signs it; iOS asks to unlock first). Approving always
-happens in the app, because Face ID can't run in an extension.
-
-When a request ends, the broker sends a quiet push. The extension removes the request's earlier notifications and
-shows a quiet note of how it ended ("Approved on …", "Expired"). If the action later fails, firmware
-0.5.11-fork.2 sends a quiet correction. A disconnect stays visible even with filtering enabled.
-A request withdrawn on the computer (answered or
-closed there) needs no note: the extension shows nothing for it, but only with the entitlement
-`com.apple.developer.usernotifications.filtering`, which Apple grants per team on request (the Account Holder
-submits [the request form](https://developer.apple.com/contact/request/notification-service)). Without the
-entitlement, an extension can't drop a push, so it shows the note ("Withdrawn: …"). After Apple grants it, do both in `project.yml`, then run `xcodegen`:
-
-1. Add `com.apple.developer.usernotifications.filtering: true` to the NotificationService target's entitlements.
-2. Set `BKFiltersNotifications: true` in its Info.plist properties.
-
-## Pairing
-
-1. On a Mac that owns the JetKVM, BlitzKVM shows a pairing code (QR, `blitzkvm-pair:…`), valid for 5 minutes.
-2. In the app: Devices › + (or Pair JetKVM), scan it or paste it. Opening a `blitzkvm-pair:` link (the Camera app)
-   opens the same sheet. Check the JetKVM's name, name this iPhone, and Pair.
-3. The app enrolls through the relay (`/enroll`), asks to send notifications, and waits: the owner's Mac shows the
-   iPhone's name and admits it by signing a new roster. The roster arrives in the iPhone's outbox; only the owner
-   whose code was scanned can sign the first one the iPhone accepts.
-4. The app registers its APNs token with the relay. Done.
-
-A JetKVM without a relay can't be paired with an iPhone; the app says so. Removing a JetKVM in the app forgets it
-here (and the passwords of its computers); to stop requests reaching the iPhone, an owner removes it from the
-approvers on their Mac.
-
-## Approving
-
-One Face ID per approval: the app evaluates an `LAContext`, then uses it for the Secure Enclave presence key
-(which signs the approval) and, when a password is attached, for the vault key that unseals it. The presence and
-vault keys need the currently enrolled Face ID (`.biometryCurrentSet`): enrolling another face invalidates them.
-"Approve for 10 Minutes" is offered only when the ask is grantable. While a request is open, the app polls the
-relay every 3 seconds (every 10 seconds on the request list), on launch, on returning to the foreground and on a
-notification tap.
-
-Passwords are stored per computer and kind (Mac password, 1Password password) in `SecretVault`, after a Face ID,
-in Settings or the first time a request asks for one.
-
-## Simulator
-
-For remote control, run the emulator (`make emulator`) and add `127.0.0.1:8080` in the app. Its live test picture is
-H.264, which the app offers only with `-h264 YES` (Debug builds); with an H.265 clip (`--replay-h265`) nothing is
-needed. A Debug build compares pictures slowly and falls behind at high resolutions: judge the speed of a Release
-build. Pointer and keys arrive in the emulator's log with `--log-inputs`.
-
-For approvals: the Simulator reports a Secure Enclave but refuses to create keys in it, so Debug builds on the Simulator use
-software keys and a software vault (the app shows "Development Keys"). Face ID is asked only when enrolled
-(Features › Face ID). Launch with `-demo` (Debug builds; on an iPhone through `xcrun devicectl device process launch … com.fmdlabs.blitzkvm -demo`) for a paired JetKVM with five open requests and an answered one in memory,
-without a network: add `-demo-open 0` to `5` to open a review (sudo, password dialog, 1Password, confirm, unlock, answered), `-demo-screen devices` or `settings` for a tab.
+| `NotificationService/` | The extension that turns the relay's generic alert into the request's text |
+| `Shared/` | Compiled into both: identifiers, push parsing, the notification's text |
+| `BlitzKVMTests/` | Unit tests: pointer, keyboard, saved computers and the attacks on their passwords, notification text, pairing codes, the approver session without a network |
+| [`apple/ApprovalKit`](../apple/ApprovalKit) | The approval protocol, the relay's endpoints, and how a request reads (`ApprovalSummary`), shared with the Mac app |
+| [`apple/RemoteControlKit`](../apple/RemoteControlKit) | Gestures, zoom, `SessionLayout`, typing tables |
