@@ -1,81 +1,227 @@
 # BlitzKVM for macOS
 
+The Mac app: a SwiftPM package (AppKit, SwiftUI, Metal, VideoToolbox) and a Makefile that puts the bundle together. The app shows the picture, takes the input and holds the settings. Each open device has a Go helper of its own, `blitzkvm-engine`, which owns the connection ([architecture](../README.md#architecture)). How to use the app is in the [guide](../docs/GUIDE.md); releasing it is in [Updating and releasing](../docs/RELEASING.md).
+
+**Contents:** [Rules](#rules) · [Build and install](#build-and-install) · [Commands](#commands) · [Checks](#checks-by-what-you-changed) · [Signing](#signing-and-distribution) · [Source map](#source-map) · [Options](#command-line-options) · [Environment](#environment) · [Where things live](#where-things-live) · [Troubleshooting](#troubleshooting)
+
+## Rules
+
+The [repository's rules](../README.md#rules-for-contributors-and-agents) apply. These come up here:
+
+- **Never send input to a JetKVM whose target is the Mac you work on.** It would type into your own session. Start the app with `--view-only` against it, and never use `--inject-input`, `--type-pauses`, `--latency-probe` or `--setup` there. To try input, use the emulator.
+- **Change the engine's wire format on both sides at once:** `Sources/JetKVMCore/EngineProtocol.swift` and `../pkg/engineipc/engineipc.go`.
+- **Don't edit generated files:** `Support/AppIcon.icns` (`make -C macos icon`) and `Sources/BlitzKVM/TextUpscalerWeights.swift`. The trainer in `tools/text-upscaler` is an older one, and its output must not replace these weights.
+- **Keep the model and processor checks in front of a firmware install** (`DeviceModel`, `installFirmware` in `JetKVMSetup.swift`).
+- **The iPhone app compiles files from here:** all of `JetKVMCore`, and the files of `BlitzKVM` that [`ios/project.yml`](../ios/project.yml) lists. Run its tests too when you change one.
+- **Notarizing and releasing need the owner's go-ahead.**
+
+## Build and install
+
+You need Apple silicon, Xcode with the macOS 26 SDK or later in `/Applications/Xcode.app`, Go and `xz` (`brew install go xz`). From the repository root:
+
+```sh
+make -C macos app        # builds macos/build/BlitzKVM.app
+make -C macos install    # builds it and replaces /Applications/BlitzKVM.app
+make -C macos run DEVICE=192.168.1.40    # builds it and connects to a JetKVM
+
+# with `make emulator` running in another terminal
+macos/build/BlitzKVM.app/Contents/MacOS/BlitzKVM --device 127.0.0.1:8080 --h264
+```
+
+- The first build downloads Sparkle, the Go modules and JetKVM's own firmware.
+- The BlitzKVM firmware comes from `../kvm/bin/jetkvm_app`, next to this repository. Without it, the build warns and leaves that firmware out; with another binary than the pinned one, it stops ([what to do](../docs/RELEASING.md#restore-the-pinned-binary)).
+- With a Developer ID, the build is also copied to `~/Downloads`, replacing the copy there. `COPY_TO=` (empty) turns that off.
+- Always build through `make`. It selects Xcode, which plain `swift build` may not.
+
 ## Commands
 
 Run them from the repository root.
 
 | Command | Does |
 |---|---|
-| `make -C macos app` | Builds and signs `macos/build/BlitzKVM.app`; a signed build is also copied to `~/Downloads` |
-| `make -C macos firmware` | Bundles the firmware builds Device Settings installs, pinned by SHA-256 in `macos/Support/Firmware.json`: the BlitzKVM build from `FORK_BINARY` (default: `bin/jetkvm_app` of a [wottpal/kvm](https://github.com/wottpal/kvm) clone next to this repository), and JetKVM's own release from its GitHub release (downloaded once into `macos/build/firmware-cache`). `make app` runs it; a build whose binary is missing is left out |
-| `make -C macos licenses` | Assembles `macos/build/licenses/Licenses.txt` (BlitzKVM › Licenses…): BlitzKVM's license, FSR's, the Go standard library's and every Go module the helper links (from the module cache), and the bundled firmware's GPL-2.0 with its source links, libopus, LVGL and BoringSSL. `make app` runs it |
-| `make -C macos test` | Swift unit tests |
-| `make -C macos selftest` | End to end: the app against the emulator (video, injected input, helper crash recovery) |
-| `make -C macos selftest-extras` | End to end over http and https: virtual media (upload, mount, eject, delete), serial console, address probing with certificate pins |
-| `make -C macos selftest-stalls` | End to end with the BlitzKVM firmware's keyframe policy: the picture may stand still no longer than a link stall, and resumes once a hidden window is shown |
-| `make -C macos selftest-fullscreen` | End to end with Match Window in full screen (takes over the screen for about 20 s): the screens go off and the window shrinks as on macOS's placeholder display, then they come back; the window must fill its screen again, and the remote display must keep its mode throughout |
-| `make -C macos selftest-agents` | Agent connections end to end against emulated JetKVMs: tokens and their roles, the Keychain, the MCP server, broken connections, revoking |
-| `make -C macos selftest-refresh` | End to end with firmware D13's still refresh: region refreshes after typing pauses, none while typing, a full refresh after a long pause; a view-only window leaves refreshes to the device |
-| `make -C macos selftest-audio` | End to end with the emulator's tone, played at zero volume: the BlitzKVM firmware's Opus in a window that turns the device's audio on (once, then reconnects), JetKVM firmware's PCMU in a view-only window, and nothing from a device whose audio is off; view-only never changes the setting |
-| `make -C macos selftest-roaming` | End to end with one device at two addresses (two emulators, one device ID): the window starts at the preferred address while it is down, moves to the other, moves back once the preferred one answers, and away again once it stops (about 45 s) |
-| `make -C macos selftest-update` | The updater end to end, maintainers only (it signs with the update key from the keychain): an older copy installs a newer one from a local signed appcast when it quits; an archive changed after signing is refused |
-| `make -C macos run DEVICE=jetkvm.local` | Builds and opens the app connected to a device |
-| `make -C macos install` | Copies the app to `/Applications` |
-| `make -C macos notarize` | Notarizes with the Xcode account and staples; leaves `macos/build/BlitzKVM.zip` (see [Signing and distribution](#signing-and-distribution)) |
-| `make -C macos release NOTES=notes.md` | Notarizes HEAD and publishes it as the latest GitHub release with a signed appcast, which installed apps pick up (see [Releases and updates](../docs/RELEASING.md)) |
+| `make -C macos app` | Builds and signs `macos/build/BlitzKVM.app`. Runs `engine`, `swift`, `icon`, `firmware`, `licenses` and `remote` |
+| `make -C macos firmware` | Bundles the firmware builds that `Support/Firmware.json` pins by SHA-256. `FORK_BINARY=` names another BlitzKVM binary |
+| `make -C macos licenses` | Writes `macos/build/licenses/Licenses.txt` for BlitzKVM › Licenses…. Fails on a Go module without a license file |
+| `make -C macos remote` | Builds the [remote side of approvals](../remote/README.md) and signs it with the app's identity. Only warns if it doesn't build |
+| `make -C macos icon` | Compiles the [app icon](Support/README.md) |
+| `make -C macos test` | Unit tests |
+| `make -C macos run DEVICE=<address>` | Builds the app and connects it to a device |
+| `make -C macos install` | Builds the app and copies it to `/Applications` |
+| `make -C macos notarize` | Notarizes the app and leaves `macos/build/BlitzKVM.zip` ([below](#signing-and-distribution)). Ask the owner first |
+| `make -C macos release NOTES=/tmp/notes.md` | Notarizes and publishes `HEAD`. Ask the owner, and follow the [runbook](../docs/RELEASING.md#release-a-version) |
+| `make -C macos clean` | Deletes `macos/build` and `macos/.build` |
+
+**Self-tests** run the built app against the emulator. Each opens a window, prints a JSON report and ends with `… passed: …`. Any other ending is a failure. They share ports and files in `macos/build`, so run one at a time.
+
+| Command | Checks |
+|---|---|
+| `make -C macos selftest` | Video, injected keys and pointer, recovery from a crashed helper. H.265 only with `ffmpeg` installed |
+| `make -C macos selftest-extras` | Virtual media, serial console and address probing, over http and https with certificate pins |
+| `make -C macos selftest-stalls` | The picture stands still no longer than a link stall, and resumes when a hidden window is shown |
+| `make -C macos selftest-refresh` | Still refreshes (firmware D13): of regions after typing pauses, none while typing, a full one after a long pause. A view-only window leaves them to the device |
+| `make -C macos selftest-audio` | Opus and PCMU, played at zero volume. The device's audio is turned on once; a view-only window never changes it |
+| `make -C macos selftest-roaming` | One device at two addresses: the window moves to the one that answers and back to the preferred one (about 45 s) |
+| `make -C macos selftest-agents` | Agent connections: tokens and roles, Keychain, MCP server, broken connections, revoking. Has no window |
+| `make -C macos selftest-fullscreen` | Match Window in full screen after the screens slept. **Takes over the screen** for about 20 s |
+| `make -C macos selftest-update` | The updater, on the [release Mac](../docs/RELEASING.md#test-the-updater) only: it signs with the real update key |
 
 ### Checks by what you changed
 
-- When you edit `macos/Sources/JetKVMCore`, run `make -C macos test`.
-- When you edit `macos/Sources/BlitzKVM`, `pkg/engineipc` or engine commands, run `make -C macos selftest` and `make -C macos selftest-extras`. If you touched video, the decoder or keyframe handling, also run `make -C macos selftest-stalls`; if you touched still refreshes (`RefreshPlanner`, `StillRefresh`, input or frame handling), `make -C macos selftest-refresh`; if you touched audio (`AudioPlayer`, `AudioJitterBuffer`, `pkg/client/audio.go`, `pkg/session/audio.go`), `make -C macos selftest-audio`; if you touched address roaming (`AddressRoaming`, the window's `roam`, address probing), `make -C macos selftest-roaming`; if you touched Match Window, full screen or how the window follows this Mac's screens (`DisplayFollower`, `matchRemoteToWindow`, `fillFullScreen`), `make -C macos selftest-fullscreen`.
-- When you touch updates (`Updater.swift`, the `SU…` keys in `Info.plist.in`, Sparkle's version, `scripts/release.sh`), run `make -C macos selftest-update`.
-- When you add or update a Go module the helper links, or bump a bundled firmware build, run `make -C macos licenses` and check that it succeeds (it fails on a module without a license file).
-
-A passing self-test prints a JSON report and ends with `selftest passed: …`. Any other ending is a failure.
+| You changed | Run |
+|---|---|
+| `Sources/JetKVMCore` | `test` |
+| `Sources/BlitzKVM`, `pkg/engineipc` or engine commands | `test`, `selftest`, `selftest-extras` |
+| Video, the decoder, keyframes | also `selftest-stalls` |
+| Still refreshes: `RefreshPlanner`, `StillRefresh`, input or frame handling | also `selftest-refresh` |
+| Audio: `AudioPlayer`, `AudioJitterBuffer`, `audio.go` in `pkg/client` or `pkg/session` | also `selftest-audio` |
+| Address roaming: `AddressRoaming`, the window's `roam`, address probing | also `selftest-roaming` |
+| Agents: `Agent*.swift`, `MCPServer.swift` | also `selftest-agents` |
+| Match Window, full screen, this Mac's screens: `DisplayFollower`, `matchRemoteToWindow`, `fillFullScreen` | also `selftest-fullscreen` |
+| Updates: `Updater.swift`, the `SU…` keys in `Info.plist.in`, Sparkle, `scripts/release.sh` | `selftest-update` |
+| A Go module of the helper, or a bundled firmware | `licenses` |
 
 ## Signing and distribution
 
-`make -C macos app` signs with a "Developer ID Application" identity from the login keychain. It prefers the team that signed `/Applications/BlitzKVM.app` and otherwise uses the first available identity. This keeps Accessibility permission stable across rebuilds. Signed builds use the hardened runtime and a secure timestamp. Without a Developer ID the build uses ad hoc signing, which can reset permissions on every rebuild. Override with `SIGN_IDENTITY="…"`. Set `COPY_TO=` (empty) to skip the `~/Downloads` copy.
+`make -C macos app` signs with a "Developer ID Application" certificate from the login keychain: the one of the team that signed `/Applications/BlitzKVM.app`, otherwise the first. macOS then keeps the Accessibility permission across rebuilds. Without a certificate the build is signed ad hoc, and macOS may ask for that permission again after every build. A remote side installed from such a build also can't approve prompts on the remote Mac's screen or update itself, because both need a Developer ID. `SIGN_IDENTITY="…"` picks a certificate, `SIGN_IDENTITY=-` signs ad hoc as CI does.
 
-`make -C macos notarize` notarizes with the Apple ID signed into Xcode (Settings → Accounts) for the selected signing team. It needs no app-specific password or API key. `macos/scripts/notarize.sh` wraps the signed app in a minimal Xcode archive, uploads it with `xcodebuild -exportArchive`, and waits until Apple has processed it (usually a few minutes). It then fetches the stapled app with `xcodebuild -exportNotarizedApp` and leaves `macos/build/BlitzKVM.zip`, also copied to `~/Downloads`. Notarizing publishes the build to Apple, so only do it when the owner asks for a shareable build.
+`make -C macos notarize` uses the Apple ID signed into Xcode, without an app-specific password or API key. `scripts/notarize.sh` wraps the signed app in an Xcode archive, uploads it, waits for Apple (usually a few minutes, at most 30) and fetches the stapled app. It sends the build to Apple, so run it only when the owner wants a build to hand out.
 
-The app shows its licenses under BlitzKVM › Licenses…, assembled at build time (`make -C macos licenses`); the bundled firmware builds are GPL-2.0, and that window links their source.
+## Source map
+
+`Sources/JetKVMCore` holds logic without a window, with unit tests. `Sources/BlitzKVM` is the app. The files to start from:
+
+| For | Read |
+|---|---|
+| Launch, options, menus | `main.swift` |
+| One device's window: session, view modes, status bar | `DeviceWindowController.swift` |
+| The helper: launch, frames, calls | `EngineProcess.swift`, `JetKVMCore/EngineProtocol.swift` |
+| Picture | `VideoDecoder.swift`, `VideoView.swift` (Metal shaders included), `TextUpscaler.swift`, `FSR.swift` |
+| Sound | `AudioPlayer.swift`, `JetKVMCore/AudioJitterBuffer.swift` |
+| Keyboard and pointer | `InputController.swift`, `JetKVMCore/KeyMap.swift`, `LocalShortcuts.swift` |
+| Match Window | `DisplayFollower.swift`, `JetKVMCore/RemoteDisplay.swift`, `JetKVMCore/Geometry.swift` |
+| Saved devices, addresses, certificates | `DevicesWindow.swift`, `JetKVMCore/DeviceLibrary.swift`, `AddressRoaming.swift`, `CertificatePin.swift` |
+| Device Settings, firmware, Tailscale | `DeviceSettingsView.swift`, `JetKVMSetup.swift` (one in each target; code comments say "JetKVM Setup") |
+| Clipboard sync | `ClipboardBridge.swift`, `ClipboardSync.swift` (one in each target); the sync itself is in `pkg/hostlink` |
+| Remote approvals | `ApprovalService.swift`, `ApprovalsSetup.swift`, `ApprovalPanel.swift`, `apple/ApprovalKit` |
+| AI agents | `AgentsService.swift`, `AgentCommand.swift`, `JetKVMCore/AgentBridge.swift`, `MCPServer.swift` |
+| Updates, secrets, log | `Updater.swift`, `Keychain.swift`, `AppLog.swift` |
+| Self-tests | `SelfTest.swift`, `LatencyProbe.swift`, and the targets in the `Makefile` |
+
+`Support/` has the Info.plist template (the version is there), the pinned firmware builds, license texts and the icon. `scripts/` has what the Makefile calls.
 
 ## Command-line options
 
-Also used by the self-tests:
+Pass them to `macos/build/BlitzKVM.app/Contents/MacOS/BlitzKVM`. Unknown options are ignored.
+
+**Connect and view**
 
 | Option | Meaning |
 |---|---|
-| `--device <address>` | Connect to an address instead of showing the device library. Self-tests also take a list (`a,b`, most preferred first): the window starts at the first and roams only between those |
-| `--view-only` | Never send keyboard or mouse input |
-| `--scale actualSize\|fit\|pixelExact\|integer\|matchWindow`, `--match-scale 1.5`, `--match-refresh 60\|auto`, `--scaling-filter lanczos`, `--local-pointer hidden\|dot\|arrow`, `--profile mac\|pc`, `--window-size 1280x720`, `--full-screen` | View and input overrides |
-| `--selftest <seconds>` and `--crash-engine-after`, `--inject-input`, `--exercise-extras`, `--snapshot <png>`, `--hide-after <seconds>`, `--max-freeze-ms <ms>`, `--set-quality-after 4:low,9:maximum`, `--toggle-status-bar-after <seconds>`, `--shrink-full-screen-after <seconds>`, `--type-pauses`, `--expect-audio opus\|pcmu\|none` | Self-test mode (prints JSON, exits 0 on success). The window floats above other windows and never captures your own keyboard or pointer; only `--inject-input` and `--type-pauses` (typing bursts, then checks the still refreshes) send input. A device the self-test makes up shows at Actual Size unless `--scale` says otherwise. `--shrink-full-screen-after` (with `--full-screen --scale matchWindow`) plays a closed MacBook whose monitor sleeps and wakes. Self-tests play no audio, except with `--expect-audio`, which plays it at zero volume and fails unless it came in that codec (or none came). The window's number is logged (`selftest: window number N`) for `screencapture -l N` |
-| `--setup check\|install-tailscale\|login\|restart\|install-firmware[=blitzkvm\|stock]\|password=<new password>\|change-password=<new password>\|remove-password\|browser-access=off\|on\|clipboard\|clipboard-on\|clipboard-off\|clipboard-remove\|clipboard-roundtrip\|tab=general\|remotecomputer\|jetkvm\|snapshot=<png>`, `--setup-snapshot <png>`, `--wake` | With `--selftest`: opens Device Settings at its JetKVM tab, runs the actions (several, comma-separated, in turn), and reports the states (`setup`, `setupOK`); the snapshot renders the sheet (`snapshot=` between two actions; `tab=` switches its tab first). `clipboard-roundtrip` puts a token on this Mac's clipboard, types a command on the remote Mac that appends `-back` to its clipboard (its frontmost window must be a shell prompt) and waits for the result here (`clipboardRoundtrip`). `--wake` wakes the target once connected (no keystrokes) |
-| `--latency-probe <samples>` | Measures input-to-photon latency against `tools/latency-probe/latency.html` on the target (prints JSON, exits). Like a self-test, its window floats, lets the pointer pass through, and leaves the library and update checks alone; it reads a saved device's password |
-| `--quality auto\|minimal\|low\|balanced\|high\|maximum` | Automatic stream quality or a fixed level for this window |
-| `mcp [--connection <name>]` | The MCP server for an agent connection (default: `blitzkvm`) on standard input and output, without a window. The app needn't run. Agents start it; see [AI agents](../docs/GUIDE.md#ai-agents) |
-| `--open agents-demo`, `--snapshot-agents <dir>` | The agent screens with sample data, live or as PNGs, to work on them without a JetKVM |
-| `--open settings\|licenses\|devices` | Opens Settings, Licenses or the Devices window (the welcome screen on first launch) at launch and logs its window number (`opened settings: window number N`) |
-| `--open approval-panel`, `--snapshot-approval-panel <dir>` | The approval panel with sample requests and a menu of them (no JetKVM, no approvals, no update checks), to work on the panel; the second writes every sample as a PNG (2x, light and dark) without opening a window, and exits |
+| `--device <address>` | Connects at launch. Uses the saved device with that address, otherwise a new one, which is saved once it has connected |
+| `--view-only` | Never sends keyboard or mouse input |
+| `--scale <mode>` | `actualSize`, `fit`, `pixelExact`, `integer` or `matchWindow` |
+| `--match-scale <factor>`, `--match-refresh <Hz>\|auto` | Match Window's scale and refresh rate |
+| `--scaling-filter <filter>` | `automatic`, `fsr`, `fsrSharp`, `easu`, `lanczos` or `catmullRom` |
+| `--quality <level>` | `auto`, `minimal`, `low`, `balanced`, `high` or `maximum` |
+| `--local-pointer <look>` | `hidden`, `dot` or `arrow` |
+| `--profile mac\|pc` | Which modifier keys the remote computer expects |
+| `--window-size <W>x<H>`, `--full-screen` | The window's content size in points; full screen at launch |
+| `--h264` | Offers only H.264. Needed for the emulator's live picture; without it the window stays empty |
 
-Environment: `BLITZKVM_FOLDER` replaces `~/Library/Application Support/BlitzKVM` (and the keychain service of agents' tokens), to test the whole app beside your own. `JETKVM_DEVICE` and `JETKVM_PASSWORD` stand in for `--device` and a password. `BLITZKVM_UPDATE_FEED` replaces the update feed (`SUFeedURL`), to test a release before publishing it. `BLITZKVM_DEBUG_BLACKHOLE=period:duration` (seconds) makes the helper drop all session traffic for `duration` every `period`, to reproduce network hiccups. `BLITZKVM_IMPAIR` runs the session's traffic through a model of a slow link, both ways (`pkg/netimpair`): a profile (`lte`, `lte-congested`, `wifi-hotel`, `derp`), settings (`rate=4mbit,queue=1s,delay=40ms,jitter=5ms,loss=1%,burst=3,outage-every=20s,outage=200ms-800ms`, or `trace=<Mahimahi file>` for the rate), or a profile with overrides (`lte,loss=1%`). The helper logs what the link did when the session ends; `BLITZKVM_BENCH=60s go test -run TestSlowLinkBenchmark ./pkg/emulator` runs the session with automatic quality through each profile, against the emulator's model of the patched encoder (`BLITZKVM_BENCH_CONTENT=desktop|scroll|motion`). `BLITZKVM_ENGINE` points at a helper binary for development. `BLITZKVM_STUN_SERVERS` (space-separated `stun:` URLs) replaces the STUN servers of the direct path; an unreachable one (`stun:192.0.2.1:3478`) tests the fallback to Tailscale. `BLITZKVM_LOG_LEVEL` (error, warn, info, debug, trace) sets Go logging in the helper.
+**Open one thing**
 
-Where things live:
+| Option | Meaning |
+|---|---|
+| `--open <window>` | `devices`, `licenses`, `settings`, or a tab of Settings: `agents`, `approvals`, `permissions`, `shortcuts`. Logs the window's number for `screencapture -l` |
+| `--open approval-panel`, `--open agents-demo` | The approval panel or the agent screens with sample data, without a JetKVM |
+| `--snapshot-approval-panel <dir>`, `--snapshot-agents <dir>` | Writes those samples as PNGs and exits, without a window |
+| `mcp [--connection <name>]` | Must come first. The MCP server for an [agent connection](../docs/GUIDE.md#ai-agents) (default `blitzkvm`) on standard input and output. Agents start it; the app needn't run |
 
-- Device library: `~/Library/Application Support/BlitzKVM/devices.json`.
-- Passwords: the login keychain, service `xyz.scio.blitzkvm`, account = the device's ID (the entry's UUID until the ID is learned on first connect).
-- SSH keys: `~/Library/Application Support/BlitzKVM/SSH/`, `id_ed25519` for installs on the device and `clipboard_ed25519` for clipboard sync with remote Macs.
-- Logs: `~/Library/Logs/BlitzKVM/app.log` holds app messages and each helper's stderr. For remote approvals it says when a request came, how it ended (after how long, on which approver, with the JetKVM's note) and why one was dropped. The JetKVM's `/userdata/jetkvm/last.log` has one line per step of a request (`approvals: req <id> …`, never a secret; BlitzKVM firmware after 0.5.10-fork.1), and the remote Mac has `/Library/Logs/BlitzKVM/remote.log` (the daemon) and `remote-agent.log` (its agent), both for root only.
-- Update settings: the app's user defaults (`xyz.scio.blitzkvm`, Sparkle's `SU…` keys).
-- AI agents: connections, the IDs of their tokens and tokens still to revoke in `~/Library/Application Support/BlitzKVM/agents.json`; the tokens in the login keychain, service `xyz.scio.blitzkvm.agents`.
-- Remote approvals: paired JetKVMs and their rosters in `~/Library/Application Support/BlitzKVM/approvals.json`; this Mac's approver keys (Secure Enclave key references and the seal key) in the login keychain, service `xyz.scio.blitzkvm.approvals`; passwords for the JetKVM to type in the same keychain under `xyz.scio.blitzkvm.approvals.vault`, sealed to a Secure Enclave key that needs Touch ID or the Mac's password. On the JetKVM: `/userdata/jetkvm/approvals/` (broker key, roster). On the remote Mac: `/Library/Application Support/BlitzKVM/Remote/` (daemon, its key and roster), `/usr/local/lib/pam/pam_blitzkvm.so` and one line in `/etc/pam.d/sudo_local`.
+**Measure and test**
+
+- `--selftest <seconds>` connects to `--device`, runs that long, prints a JSON report and exits with 0 on success.
+  - The window floats above others and never captures your keyboard or pointer.
+  - It doesn't touch the device library, the Keychain or update checks, and plays no sound. A password comes from `JETKVM_PASSWORD`.
+  - It shows an unsaved device at Actual Size unless `--scale` says otherwise, so the remote display keeps its mode.
+  - `--device a,b` takes several addresses, the preferred one first, and roams only between those.
+  - The log has the window's number (`selftest: window number N`).
+- `--latency-probe <samples>` measures input to picture against `tools/latency-probe/latency.html` on the target, prints JSON and exits. **It sends input.** It behaves like a self-test, but reads a saved device's password from the Keychain. See its [README](../tools/latency-probe/README.md).
+
+With `--selftest`:
+
+| Option | Adds |
+|---|---|
+| `--inject-input` | Sends test keys and pointer events |
+| `--type-pauses` | Types in bursts and checks the still refreshes |
+| `--crash-engine-after <seconds>` | Kills the helper and expects it to recover |
+| `--exercise-extras` | Uploads, mounts and ejects an image and uses the serial console. Emulator only |
+| `--hide-after <seconds>` | Hides the window for 2 s |
+| `--max-freeze-ms <ms>` | Fails if the picture stood still for longer |
+| `--set-quality-after 4:low,9:maximum` | Changes the stream quality at these seconds |
+| `--toggle-status-bar-after <seconds>` | Shows or hides the status bar |
+| `--shrink-full-screen-after <seconds>` | Plays a closed MacBook whose monitor sleeps and wakes. With `--full-screen --scale matchWindow` |
+| `--expect-audio opus\|pcmu\|none` | Plays the sound at zero volume and fails unless it came in that codec, or none came |
+| `--snapshot <png>` | Saves the last picture |
+| `--wake` | Sends Wake Computer's USB signal once connected, no keystrokes |
+| `--setup <actions>`, `--setup-snapshot <png>` | Opens Device Settings at its JetKVM tab, runs the actions below in turn (separated by commas), and saves the sheet as a picture at the end |
+
+All `--setup` actions but those under Look change the JetKVM, the remote Mac or the saved setup for real:
+
+- **Look:** `check`, `tab=general|remotecomputer|jetkvm`, `snapshot=<png>`.
+- **JetKVM:** `restart`, `install-firmware[=blitzkvm|stock]`, `browser-access=on|off`.
+- **Password:** `password=<new>` (the first one), `change-password=<new>`, `remove-password`.
+- **Tailscale:** `install-tailscale`, `login`.
+- **Clipboard sync:** `clipboard` (set up), `clipboard-on`, `clipboard-off`, `clipboard-remove`, `clipboard-roundtrip`. The last one types a command on the remote Mac, whose frontmost window must be a shell prompt, and waits for the changed clipboard here.
+
+## Environment
+
+| Variable | Meaning |
+|---|---|
+| `JETKVM_DEVICE`, `JETKVM_PASSWORD` | Stand in for `--device` and the stored password |
+| `BLITZKVM_FOLDER` | Replaces `~/Library/Application Support/BlitzKVM`, to test the whole app beside your own. Agents' tokens then use another Keychain service, and the app doesn't check for updates. Device passwords and the log stay shared |
+| `BLITZKVM_UPDATE_FEED` | Replaces the update feed, also in self-tests, which otherwise never check |
+| `BLITZKVM_ENGINE` | Another helper binary |
+| `BLITZKVM_LOG_LEVEL` | The helper's log: `error` (default), `warn`, `info`, `debug`, `trace` |
+| `BLITZKVM_STUN_SERVERS` | Replaces the [direct path's](../docs/PRIVACY.md) STUN servers, separated by spaces. An unreachable one (`stun:192.0.2.1:3478`) tests the fallback to Tailscale |
+| `BLITZKVM_IMPAIR` | Runs the session through a model of a slow link, both ways ([`pkg/netimpair/spec.go`](../pkg/netimpair/spec.go) lists every key): a profile (`lte`, `lte-congested`, `wifi-hotel`, `derp`), settings (`rate=4mbit,queue=1s,delay=40ms,loss=1%`) or both (`lte,loss=1%`). The helper logs what the link did |
+| `BLITZKVM_DEBUG_BLACKHOLE=<period>:<duration>` | Drops all session traffic for `duration` seconds in every `period` |
+| `BLITZKVM_UPSCALER=fsr\|catmull` | Enlarges with FSR 1 or Catmull-Rom instead of the text upscaler |
+| `BLITZKVM_RCAS_STOPS=<stops>` | FSR's sharpening: 0 is the strongest, 0.5 the default |
+| `BLITZKVM_CHROMA=bicubic` | Turns off color rebuilt from brightness |
+| `BLITZKVM_COLOR_MATRIX=709` | Uses the color matrix the stream declares. Normally the app assumes BT.601, which the JetKVM's HDMI bridge always sends |
+| `BLITZKVM_DISPLAY_SYNC=1` | Presents frames in step with the display, which costs latency |
+| `BLITZKVM_GPU_TIMING=1` | Logs the GPU time per frame |
+
+The latency probe's `BLITZKVM_PROBE_…` variables are in its [README](../tools/latency-probe/README.md), the slow-link benchmark's `BLITZKVM_BENCH…` in [BENCHMARKS.md](../BENCHMARKS.md#reproduce).
+
+## Where things live
+
+On this Mac:
+
+| What | Where |
+|---|---|
+| Devices, agent connections, paired approvals | `devices.json`, `agents.json`, `approvals.json` in `~/Library/Application Support/BlitzKVM/` |
+| SSH keys | `SSH/` in the same folder: `id_ed25519` for installs on a JetKVM, `clipboard_ed25519` for clipboard sync with remote Macs |
+| Log | `~/Library/Logs/BlitzKVM/app.log`, with the helpers' output. Past 10 MB it becomes `app.log.1` |
+| Settings, updates included | User defaults, domain `xyz.scio.blitzkvm` |
+
+In the login keychain, by service:
+
+| Service | Holds |
+|---|---|
+| `xyz.scio.blitzkvm` | Device passwords. The account is the device's ID, or the entry's own until the first connection |
+| `xyz.scio.blitzkvm.agents` | Agents' tokens |
+| `xyz.scio.blitzkvm.approvals` | This Mac's approver keys |
+| `xyz.scio.blitzkvm.approvals.vault` | Passwords for approvals, sealed to a Secure Enclave key that needs Touch ID or this Mac's password |
+
+On the JetKVM, the approval broker keeps its keys and roster in `/userdata/jetkvm/approvals/` and logs each step of a request to `/userdata/jetkvm/last.log` (`approvals: req <id> …`, never a secret). What is on the remote Mac is in [remote/README.md](../remote/README.md#files).
 
 ## Troubleshooting
 
-- **`external macro implementation type 'SwiftUIMacros…' could not be found`:** you ran `swift build` with the Command Line Tools. Build through `make -C macos …`, which selects Xcode.
-- **The picture stands still while the status bar still shows frames arriving:** something waited for a keyframe without asking for one. Every wait asks for a keyframe and normally ends within tens of milliseconds. `app.log` names each wait and how long it lasted (`video resumed at a keyframe after …`), and a watchdog logs `video watchdog: …` if frames arrive but none decode or reach the screen.
-- **Emulator-backed tests time out in ICE:** set `ICELoopbackOnly: true` on both the emulator config and the client or session config.
-- **`make generate-check` fails right after editing:** expected. It requires a clean tree; commit first or run the other `check` steps directly.
-- **Screenshots of app windows come out empty or fail:** the capturing process needs Screen Recording permission.
-- **staticcheck:** not used. It cannot read go1.27 export data yet.
+- **`external macro implementation type 'SwiftUIMacros…' could not be found`:** you ran `swift build` with the Command Line Tools. Build through `make -C macos …`.
+- **`xz: command not found`:** `brew install xz`. macOS doesn't come with it.
+- **`warning: … jetkvm_app not found: … left out` or `error: … pins …`:** the BlitzKVM firmware is missing or isn't the released build. [Restore the pinned binary](../docs/RELEASING.md#restore-the-pinned-binary).
+- **The picture stands still while the status bar still counts frames:** something waited for a keyframe without asking for one. Every wait asks for one and normally ends within tens of milliseconds. `app.log` names each wait (`video resumed at a keyframe after …`), and a watchdog logs `video watchdog: …` if frames arrive but none reach the screen.
+- **A self-test can't reach the emulator, or reads another one's log:** a second self-test is running, or an emulator was left behind on the same port (`lsof -nP -iTCP:18080`).
+- **The window connects to the emulator but stays empty:** start the app with `--h264`.
+- **Screenshots of the app's windows are empty or fail:** the capturing process needs the Screen Recording permission.

@@ -1,34 +1,15 @@
 # App icon
 
-`AppIcon.icon` is the editable Icon Composer source for **Soft Glow**, the selected
-amber glass cursor on a glossy dark tile for BlitzKVM. Its PNG artwork is embedded
-in the package, so builds do not depend on the imagegen output directory or a
-user's home directory.
+`AppIcon.icon` is the source of BlitzKVM's icon, "Soft Glow": an amber glass cursor on a glossy dark tile. Open it in Icon Composer to edit it. The PNG inside (1254 × 1254) is the original artwork; `AppIcon.prompt.txt` records how it was generated.
 
-Open the package in Icon Composer to edit it. The image layer's additional glass
-effects are disabled to preserve the selected artwork; a black base prevents
-color leaking through its transparent margins, and Icon Composer supplies the
-native mask. The source supports macOS and automatic appearance variants.
+Two settings look odd but are deliberate. The image layer's own glass effect is off, so the artwork stays as drawn. The black fill keeps color from showing through the artwork's transparent margins. macOS adds the mask and padding.
 
-Run `make -C macos icon` from the repository root to regenerate the icon using
-Xcode's `actool`. No image-generation service or extra dependency is needed.
-The app build runs this target automatically before signing.
+After editing, run `make -C macos icon` from the repository root. It needs only Xcode (`actool`), and every app build runs it. It writes:
 
-- `build/icon/Assets.car`: compiled native icon and appearance variants.
-- `Support/AppIcon.icns`: generated standalone fallback, with all ten standard
-  and Retina representations from 16px through 1024px. Do not edit by hand.
-- `build/icon/partial-info.plist`: compiler metadata. Its `CFBundleIconName` and
-  `CFBundleIconFile` values match `Info.plist.in`.
+- `Support/AppIcon.icns`: the fallback icon in all ten standard sizes. It is committed; don't edit it by hand, and commit it when it changed.
+- `build/icon/Assets.car`: the compiled icon with its appearance variants.
+- `build/icon/partial-info.plist`: the compiler's keys, for comparison. `CFBundleIconName` and `CFBundleIconFile` in `Info.plist.in` must match them.
 
-The bundle includes both `Assets.car` and `AppIcon.icns` in `Contents/Resources`
-and keeps the existing macOS 14.0 deployment target. Only the compiled artifacts
-go into the app; the editable source stays in the repository.
+The app contains `Assets.car` and `AppIcon.icns`, not the source.
 
-Artwork was generated with the built-in imagegen tool on October 11, 2026.
-The original generation and selected edit prompts are recorded in
-`AppIcon.prompt.txt`. The selected source artwork is retained at its original
-1254 × 1254 resolution; Apple's compiler
-renders the required output sizes and macOS icon padding.
-
-References: [Apple's Icon Composer workflow](https://developer.apple.com/documentation/xcode/creating-your-app-icon-using-icon-composer)
-and [standard and Retina icon representations](https://developer.apple.com/library/archive/documentation/GraphicsAnimation/Conceptual/HighResolutionOSX/Optimizing/Optimizing.html).
+The other files in this folder are described where they are used: `Firmware.json`, `InstallGuard.sh` and `Licenses/` in [Updating and releasing](../../docs/RELEASING.md#firmware), `Info.plist.in` in [Release a version](../../docs/RELEASING.md#release-a-version).
