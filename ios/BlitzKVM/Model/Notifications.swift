@@ -11,9 +11,11 @@ enum Notifications {
     static func registerCategories() {
         let deny = UNNotificationAction(identifier: AppConfig.denyAction, title: "Deny",
                                         options: [.destructive, .authenticationRequired])
-        let category = UNNotificationCategory(identifier: AppConfig.category, actions: [deny], intentIdentifiers: [],
-                                              hiddenPreviewsBodyPlaceholder: "Approval requested", options: [])
-        UNUserNotificationCenter.current().setNotificationCategories([category])
+        let categories = [AppConfig.category, AppConfig.approvableCategory].map {
+            UNNotificationCategory(identifier: $0, actions: [deny], intentIdentifiers: [],
+                                   hiddenPreviewsBodyPlaceholder: "Approval requested", options: [])
+        }
+        UNUserNotificationCenter.current().setNotificationCategories(Set(categories))
     }
 
     /// Asks once for alerts, then registers for remote notifications (the

@@ -10,9 +10,17 @@ enum AppConfig {
     /// The keychain item `ApproverKeys` keeps the seal key in.
     static let sealKeyName = "seal"
     static let category = "APPROVAL"
+    /// A request whose text was checked and that needs no password: the
+    /// Watch offers Approve on it (the iPhone only Deny, as on the others).
+    static let approvableCategory = "APPROVAL_CHECKED"
+    static let approveAction = "APPROVE"
     static let denyAction = "DENY"
+    /// What the Watch's notification shows besides title and body.
+    static let detailKey = "detail", chainKey = "chain", warningKey = "warning"
     /// The userInfo key the extension adds to a request's notification.
     static let requestKey = "request"
+    /// The pairing code the iPhone hands to the Watch (WatchConnectivity).
+    static let watchPairingKey = "pairing"
 
     /// The App Group's defaults: settings the extension reads too.
     static var defaults: UserDefaults { UserDefaults(suiteName: appGroup) ?? .standard }

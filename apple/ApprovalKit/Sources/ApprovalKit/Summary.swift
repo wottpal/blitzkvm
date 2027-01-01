@@ -137,6 +137,8 @@ public struct ApprovalSummary: Equatable {
     /// How an approver names itself.
     #if os(iOS)
     public static let thisDevice = "this iPhone"
+    #elseif os(watchOS)
+    public static let thisDevice = "this Watch"
     #else
     public static let thisDevice = "this Mac"
     #endif

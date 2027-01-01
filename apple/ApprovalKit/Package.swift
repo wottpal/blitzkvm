@@ -5,7 +5,7 @@ import PackageDescription
 // BlitzKVM app, the iOS app and blitzkvm-remote on the target.
 let package = Package(
     name: "ApprovalKit",
-    platforms: [.macOS(.v14), .iOS(.v17)],
+    platforms: [.macOS(.v14), .iOS(.v17), .watchOS(.v11)],
     products: [.library(name: "ApprovalKit", targets: ["ApprovalKit"])],
     targets: [
         .target(name: "ApprovalKit"),

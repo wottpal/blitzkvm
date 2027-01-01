@@ -78,6 +78,11 @@ struct NotificationText: Equatable {
     /// or closed there, so the person at it knows). The extension clears the
     /// request's notifications and shows none where it may filter.
     var hidden = false
+    /// Needs no password, so the Watch may approve it from the notification.
+    var approvable = false
+    /// For the Watch, which shows the whole request: its detail, the
+    /// processes it came through, and code nobody vouches for.
+    var extras: [String: String] = [:]
 
     init(title: String, body: String, thread: String, requestID: String?, repeats: Int = 0, ended: Bool = false) {
         self.title = title; self.body = body; self.thread = thread; self.requestID = requestID
@@ -89,6 +94,12 @@ struct NotificationText: Equatable {
         let target = roster.target(request.ask.target)?.name ?? "Computer"
         self.init(title: "\(target): \(request.ask.title)", body: "Code \(request.code) · \(ApprovalSummary.kindName(request.ask.kind))",
                   thread: brokerID, requestID: request.id)
+        let s = ApprovalSummary(ask: request.ask, code: request.code, roster: roster, brokerName: "", passwordStored: false)
+        approvable = s.password == nil
+        extras[AppConfig.detailKey] = s.detail
+        if !s.chain.isEmpty { extras[AppConfig.chainKey] = s.chain.map(\.name).joined(separator: " ← ") }
+        let flagged = s.chain.filter(\.flagged).map { "\($0.name): \($0.signer ?? "")" }
+        if !flagged.isEmpty { extras[AppConfig.warningKey] = flagged.joined(separator: "\n") }
     }
 
     init(_ message: PushedMessage) {

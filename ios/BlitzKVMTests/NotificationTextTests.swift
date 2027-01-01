@@ -23,6 +23,25 @@ final class NotificationTextTests: XCTestCase {
         XCTAssertEqual(text.body.count, "Code 00 · sudo".count, "two-digit code")
     }
 
+    /// The Watch approves from a notification only without a password, and
+    /// shows there what the short text leaves out.
+    func testWhatTheWatchGets() throws {
+        let f = try Fixture()
+        func text(_ secret: String, signer: String) throws -> NotificationText {
+            var ask = f.ask(secret: secret)
+            ask.detail = "Restart it"
+            ask.requester = Requester(uid: 501, user: "alex", chain: [ApprovalKit.Process(pid: 2, name: "sudo", signer: "apple"),
+                                                                     ApprovalKit.Process(pid: 1, name: "node", signer: signer)])
+            return try XCTUnwrap(try self.text(f, f.userInfo(box: try f.requestBox(ask))))
+        }
+        let plain = try text(SecretKind.none, signer: "apple")
+        XCTAssertTrue(plain.approvable)
+        XCTAssertEqual(plain.extras, [AppConfig.detailKey: "Restart it", AppConfig.chainKey: "sudo ← node"])
+        XCTAssertEqual(try text(SecretKind.none, signer: "unsigned").extras[AppConfig.warningKey], "node: Unsigned")
+        let password = try f.requestBox(f.ask(kind: Kind.securityAgent, title: "x", secret: SecretKind.mac))
+        XCTAssertEqual(try self.text(f, f.userInfo(box: password))?.approvable, false)
+    }
+
     func testKindNames() throws {
         let f = try Fixture()
         let cases = [(Kind.onePassword, "1Password"), (Kind.securityAgent, "Password dialog"), (Kind.unlock, "Unlock screen"),

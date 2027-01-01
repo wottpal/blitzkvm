@@ -5,6 +5,7 @@ options:
   bundleIdPrefix: com.fmdlabs
   deploymentTarget:
     iOS: "18.0"
+    watchOS: "11.0"
   createIntermediateGroups: true
   developmentLanguage: en
 settings:
@@ -58,6 +59,7 @@ targets:
       - package: RemoteControlKit
       - target: JetKVMCore
       - target: NotificationService
+      - target: BlitzKVMWatch
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.fmdlabs.blitzkvm
@@ -110,6 +112,35 @@ targets:
             CFBundleURLSchemes:
               - blitzkvm-pair
               - blitzkvm-device
+  # The Watch as an approver of its own (its keys, its way to the relay).
+  BlitzKVMWatch:
+    type: application
+    platform: watchOS
+    sources:
+      - path: BlitzKVMWatch
+      - path: Shared
+      - path: BlitzKVM/Model
+        group: Phone
+        includes: [PairingCode.swift, RelayTransport.swift]
+    dependencies:
+      - package: ApprovalKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.fmdlabs.blitzkvm.watchkitapp
+        PRODUCT_NAME: BlitzKVMWatch
+        TARGETED_DEVICE_FAMILY: "4"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    info:
+      path: BlitzKVMWatch/Info.plist
+      properties:
+        CFBundleDisplayName: BlitzKVM
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        WKApplication: true
+        WKCompanionAppBundleIdentifier: com.fmdlabs.blitzkvm
+        # The relay is https; http only to this device's own (development).
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
   NotificationService:
     type: app-extension
     platform: iOS
